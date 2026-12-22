@@ -1,0 +1,8 @@
+# Android-local build and IDE output (root .gitignore covers .gradle/ and build/)
+.kotlin/
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties

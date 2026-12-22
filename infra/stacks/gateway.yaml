@@ -302,10 +302,28 @@ Resources:
   # ---------------------------------------------------------------------------
   # CloudWatch Log Groups (strict 7-day retention)
   # ---------------------------------------------------------------------------
-  GatewayControlLogGroup:
+  GatewayRegisterLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/pact-v2-gateway-control-${StageName}
+      LogGroupName: !Sub /aws/lambda/pact-v2-gateway-register-${StageName}
+      RetentionInDays: 7
+
+  GatewayMeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-gateway-me-${StageName}
+      RetentionInDays: 7
+
+  GatewayActiveLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-gateway-active-${StageName}
+      RetentionInDays: 7
+
+  GatewayAdminStatusLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-gateway-admin-status-${StageName}
       RetentionInDays: 7
 
   WsAgentsLogGroup:
@@ -335,27 +353,34 @@ Resources:
   # ---------------------------------------------------------------------------
   # Lambda Functions (ARM64 Python 3.12, NO VPC)
   # ---------------------------------------------------------------------------
-  GatewayControlFn:
+  GatewayRegisterFn:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub pact-v2-gateway-control-${StageName}
-      Handler: handlers/gateways.handler
+      FunctionName: !Sub pact-v2-gateway-register-${StageName}
+      Handler: handlers/gateway_register.handler
       LoggingConfig:
-        LogGroup: !Ref GatewayControlLogGroup
+        LogGroup: !Ref GatewayRegisterLogGroup
       Policies:
         - Statement:
-            - Sid: GatewaysAndConnectionsCrud
+            - Sid: GatewaysRegisterCrud
               Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
-                - dynamodb:UpdateItem
-                - dynamodb:Query
               Resource:
                 - !Ref GatewaysTableArn
-                - !Sub "${GatewaysTableArn}/index/*"
-                - !Ref WsConnectionsTableArn
-                - !Sub "${WsConnectionsTableArn}/index/*"
+            - Sid: GatewaysQueryByUid
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${GatewaysTableArn}/index/uid-index"
+            - Sid: ReadHmacSecret
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HmacSecretParamPath}"
       Events:
         RegisterGateway:
           Type: HttpApi
@@ -363,18 +388,85 @@ Resources:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/gateways/register
             Method: POST
+
+  GatewayMeFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-gateway-me-${StageName}
+      Handler: handlers/gateway_me.handler
+      LoggingConfig:
+        LogGroup: !Ref GatewayMeLogGroup
+      Policies:
+        - Statement:
+            - Sid: GatewaysMeRead
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Ref GatewaysTableArn
+            - Sid: GatewaysMeQueryByUid
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${GatewaysTableArn}/index/uid-index"
+      Events:
         GetMyGateway:
           Type: HttpApi
           Properties:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/gateways/me
             Method: GET
+
+  GatewayActiveFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-gateway-active-${StageName}
+      Handler: handlers/gateway_active.handler
+      LoggingConfig:
+        LogGroup: !Ref GatewayActiveLogGroup
+      Environment:
+        Variables:
+          GATEWAY_STALE_SECONDS: "900"
+      Policies:
+        - Statement:
+            - Sid: GatewaysActiveQueryStatusIndex
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${GatewaysTableArn}/index/gateway-status-index"
+      Events:
         ListActiveGateways:
           Type: HttpApi
           Properties:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/gateways/active
             Method: GET
+
+  GatewayAdminStatusFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-gateway-admin-status-${StageName}
+      Handler: handlers/gateway_admin_status.handler
+      LoggingConfig:
+        LogGroup: !Ref GatewayAdminStatusLogGroup
+      Policies:
+        - Statement:
+            - Sid: GatewaysAdminModerate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref GatewaysTableArn
+            - Sid: AdminActionsAuditWrite
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource:
+                - !Ref AdminActionsTableArn
+      Events:
         ModerateGatewayStatus:
           Type: HttpApi
           Properties:
@@ -632,9 +724,21 @@ Outputs:
     Description: ApiGatewayManagementApi endpoint for GatewayWsApi
     Value: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
 
-  GatewayControlFnArn:
-    Description: ARN of GatewayControlFn
-    Value: !GetAtt GatewayControlFn.Arn
+  GatewayRegisterFnArn:
+    Description: ARN of GatewayRegisterFn
+    Value: !GetAtt GatewayRegisterFn.Arn
+
+  GatewayMeFnArn:
+    Description: ARN of GatewayMeFn
+    Value: !GetAtt GatewayMeFn.Arn
+
+  GatewayActiveFnArn:
+    Description: ARN of GatewayActiveFn
+    Value: !GetAtt GatewayActiveFn.Arn
+
+  GatewayAdminStatusFnArn:
+    Description: ARN of GatewayAdminStatusFn
+    Value: !GetAtt GatewayAdminStatusFn.Arn
 
   WsAgentsFnArn:
     Description: ARN of WsAgentsFn

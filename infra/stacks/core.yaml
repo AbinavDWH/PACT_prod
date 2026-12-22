@@ -422,6 +422,21 @@ Resources:
         AttributeName: expires_at
         Enabled: true
 
+  SmsReplyRoutesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-sms-reply-routes-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: run_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: run_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
   AdminActionsTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -520,6 +535,10 @@ Outputs:
     Description: SSM Parameter Store path for the HMAC signing secret
     Value: !Sub /pact-v2/${StageName}/HMAC_SECRET
 
+  ReplyEncKeyParamPath:
+    Description: SSM Parameter Store path for the AES-256-GCM encrypted SMS reply routing key (SecureString, created out-of-band)
+    Value: !Sub /pact-v2/${StageName}/REPLY_ENC_KEY
+
   RequestsTableName:
     Description: DynamoDB table name for requests
     Value: !Ref RequestsTable
@@ -591,6 +610,14 @@ Outputs:
   SmsDedupeTableArn:
     Description: DynamoDB table ARN for SMS deduplication
     Value: !GetAtt SmsDedupeTable.Arn
+
+  SmsReplyRoutesTableName:
+    Description: DynamoDB table name for encrypted temporary SMS reply routes (intake_fn/commit_fn/outbox_ack only)
+    Value: !Ref SmsReplyRoutesTable
+
+  SmsReplyRoutesTableArn:
+    Description: DynamoDB table ARN for encrypted temporary SMS reply routes (intake_fn/commit_fn/outbox_ack only)
+    Value: !GetAtt SmsReplyRoutesTable.Arn
 
   AdminActionsTableName:
     Description: DynamoDB table name for admin actions

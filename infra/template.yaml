@@ -95,6 +95,10 @@ Outputs:
     Description: SSM Parameter Store path for the HMAC signing secret
     Value: !GetAtt CoreStack.Outputs.HmacSecretParamPath
 
+  ReplyEncKeyParamPath:
+    Description: SSM Parameter Store path for the AES-256-GCM encrypted SMS reply routing key
+    Value: !GetAtt CoreStack.Outputs.ReplyEncKeyParamPath
+
   HttpApiUrl:
     Description: Invoke URL for the PACT v2 HTTP API
     Value: !GetAtt GatewayStack.Outputs.HttpApiUrl

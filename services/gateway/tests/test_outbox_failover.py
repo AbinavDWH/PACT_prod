@@ -94,7 +94,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
     clear_reply_key_cache()
     monkeypatch.setenv("GATEWAY_WS_MANAGEMENT_ENDPOINT", "https://ws.example/staging")
     monkeypatch.setenv("GATEWAY_STALE_SECONDS", "900")
-    monkeypatch.setenv("MAX_OUTBOX_ATTEMPTS", "3")
+    monkeypatch.setenv("MAX_OUTBOX_ATTEMPTS", "6")
     monkeypatch.setattr("lib.reply_crypto.get_reply_enc_key", lambda: TEST_REPLY_KEY)
     yield
     clear_reply_key_cache()
@@ -220,7 +220,7 @@ def test_failover_noop_max_attempts_expired_route_and_no_healthy(
         "outbox_id",
         items=[
             {"outbox_id": "OUT_DONE", "status": "delivered"},
-            {"outbox_id": "OUT_MAX", "status": "dispatched", "attempts": 3},
+            {"outbox_id": "OUT_MAX", "status": "dispatched", "attempts": 6},
             {
                 "outbox_id": "OUT_NOROUTE",
                 "gateway_id": "GW_ORIG",
@@ -265,10 +265,14 @@ def test_failover_noop_max_attempts_expired_route_and_no_healthy(
     assert outbox_failover.handler({"outbox_id": "OUT_NOROUTE"})["action"] == "failed_permanent"
     assert outbox_table.items["OUT_NOROUTE"]["status"] == "failed_permanent"
 
-    # Zero other online gateways -> pending_retry
+    # Zero other online gateways -> pending_retry with attempts incremented & tried reset
     gw_table.items.clear()
-    assert outbox_failover.handler({"outbox_id": "OUT_ALONE"})["action"] == "no_healthy_gateway"
+    res_alone = outbox_failover.handler({"outbox_id": "OUT_ALONE"})
+    assert res_alone["action"] == "no_healthy_gateway"
+    assert res_alone["attempts"] == 2
     assert outbox_table.items["OUT_ALONE"]["status"] == "pending_retry"
+    assert outbox_table.items["OUT_ALONE"]["attempts"] == 2
+    assert outbox_table.items["OUT_ALONE"]["tried_gateway_ids"] == []
 
 
 def test_failover_provider_a_frame_uses_offers_and_skips_reply_routes(

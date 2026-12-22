@@ -120,6 +120,14 @@ class EventBroadcaster:
     async def emit_async(self, agent: str, event_type: str, payload: dict) -> dict:
         return await asyncio.to_thread(self.emit, agent, event_type, payload)
 
+    async def emit_safely(self, agent: str, event_type: str, payload: dict) -> None:
+        """Like emit_async, but a dashboard failure is logged instead of stopping an SOS."""
+        try:
+            await self.emit_async(agent, event_type, payload)
+        except Exception as err:
+            log.error("event not sent: run=%s type=%s error=%s",
+                      self.run_id, event_type, type(err).__name__)
+
     def _store(self, event: dict) -> None:
         """Take the next free seq. The conditional put keeps it unique across Lambdas."""
         item = json.loads(json.dumps(event), parse_float=Decimal)

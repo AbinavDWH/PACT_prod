@@ -1,0 +1,919 @@
+{
+  "version": "2.0.0",
+  "taxonomy_version": "2.0.0",
+  "spec": {
+    "framing": "Fields are joined with '|'. The last field is the CRC over everything before the last '|'. Frames are uppercase.",
+    "crc16": {
+      "name": "CRC-16/CCITT-FALSE",
+      "poly": "1021",
+      "init": "FFFF",
+      "refin": false,
+      "refout": false,
+      "xorout": "0000",
+      "encoding": "4 uppercase hex characters"
+    },
+    "max_septets": 160,
+    "gsm7": "Basic-set characters cost 1 septet. Extension characters ^ { } \\ [ ~ ] | and the euro sign cost 2.",
+    "layouts": {
+      "Q": [
+        "seq",
+        "uid",
+        "payload",
+        "geo"
+      ],
+      "G": [
+        "seq",
+        "org_id",
+        "payload",
+        "geo"
+      ],
+      "N": [
+        "seq",
+        "org_id",
+        "location",
+        "resource",
+        "quantity",
+        "urgency"
+      ],
+      "A": [
+        "seq",
+        "match_id",
+        "org_id",
+        "resource",
+        "quantity",
+        "location",
+        "eta_min"
+      ],
+      "S": [
+        "seq",
+        "match_id",
+        "status"
+      ],
+      "C": [
+        "seq",
+        "uid",
+        "match_id",
+        "state",
+        "eta_min"
+      ],
+      "M": [
+        "seq",
+        "location",
+        "marker_type",
+        "severity",
+        "data"
+      ]
+    },
+    "payloads": {
+      "Q": [
+        "version:1",
+        "situation:1",
+        "headcount:1",
+        "injury:1",
+        "mobility:1",
+        "urgency:1",
+        "needs_bitfield:3",
+        "vulnerability_bitfield:1"
+      ],
+      "G": [
+        "version:1",
+        "org_type:1",
+        "resource_bitfield:3",
+        "capacity:1",
+        "radius:1",
+        "eta:1",
+        "availability:1"
+      ]
+    },
+    "fields": {
+      "seq": "001-999, or 1000-9999",
+      "uid, org_id, match_id": "1-26 characters from A-Z 0-9 _. In a C frame, match_id is '-' when there is no match (decoded as null).",
+      "geo": "PACK10: base36(round((lat+90)*100000)) then base36(round((lon+180)*100000)), 5 characters each, plus an optional accuracy bucket character. accuracy_m is null when absent.",
+      "location": "Taxonomy location code, 'lat,lon' decimal, or PACK10. An unresolved location is an error, never a default.",
+      "quantity": "1-99999, no leading zeros",
+      "eta_min": "Whole minutes, 0-9999, no leading zeros",
+      "state": [
+        "OK",
+        "DUP",
+        "SPAM",
+        "ACK"
+      ],
+      "severity": "1-10",
+      "data": "Resource code plus quantity, joined with ';', or '-' for none"
+    },
+    "hmac": "Optional extra field just before the CRC, so the CRC covers it. HMAC-SHA256 of the frame before the HMAC field; first 7 digest bytes as a big-endian integer, modulo 36^6, base36 padded to 6 characters.",
+    "error_order": [
+      "EMPTY",
+      "NOT_GSM7",
+      "TOO_LONG",
+      "UNKNOWN_TYPE",
+      "FIELD_COUNT",
+      "BAD_CRC",
+      "BAD_FIELD",
+      "BAD_HMAC"
+    ],
+    "error_rule": "Report the first error in error_order. For BAD_FIELD, 'field' is the first bad field in layout order."
+  },
+  "test_hmac_key": "pact-golden-test-key-not-a-secret",
+  "primitives": {
+    "base36": [
+      {
+        "value": 0,
+        "width": 1,
+        "encoded": "0"
+      },
+      {
+        "value": 35,
+        "width": 1,
+        "encoded": "Z"
+      },
+      {
+        "value": 36,
+        "width": 2,
+        "encoded": "10"
+      },
+      {
+        "value": 134,
+        "width": 3,
+        "encoded": "03Q"
+      },
+      {
+        "value": 4095,
+        "width": 3,
+        "encoded": "35R"
+      },
+      {
+        "value": 60466175,
+        "width": 5,
+        "encoded": "ZZZZZ"
+      }
+    ],
+    "crc16": [
+      {
+        "text": "123456789",
+        "crc": "29B1"
+      },
+      {
+        "text": "",
+        "crc": "FFFF"
+      },
+      {
+        "text": "S|004|PLAN101|3",
+        "crc": "0C46"
+      }
+    ],
+    "pack10": [
+      {
+        "lat": 23.25991,
+        "lon": 77.41263,
+        "encoded": "6QR6VFBQ33"
+      },
+      {
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "encoded": "64XWUFHUM6"
+      },
+      {
+        "lat": -33.45694,
+        "lon": -70.64827,
+        "encoded": "3D6W26IDMT"
+      },
+      {
+        "lat": 0.0,
+        "lon": 0.0,
+        "encoded": "5CWG0APSW0"
+      },
+      {
+        "lat": -90.0,
+        "lon": -180.0,
+        "encoded": "0000000000"
+      },
+      {
+        "lat": 90.0,
+        "lon": 180.0,
+        "encoded": "APSW0LFLS0"
+      }
+    ],
+    "gsm7": [
+      {
+        "text": "",
+        "septets": 0
+      },
+      {
+        "text": "ABC",
+        "septets": 3
+      },
+      {
+        "text": "A|B",
+        "septets": 4
+      },
+      {
+        "text": "[~]",
+        "septets": 6
+      },
+      {
+        "text": "€",
+        "septets": 2
+      }
+    ]
+  },
+  "vectors": [
+    {
+      "id": "q-landslide-v1-example",
+      "frame": "Q|001|7F3K|15223C03Q0|6QR6VFBQ33|170E",
+      "septets": 42,
+      "valid": true,
+      "decoded": {
+        "type": "Q",
+        "seq": "001",
+        "uid": "7F3K",
+        "situation": "landslide",
+        "headcount_estimate": 3,
+        "injury": "serious",
+        "mobility": "waterbound",
+        "urgency": "critical",
+        "needs": [
+          "W",
+          "M",
+          "V"
+        ],
+        "vulnerabilities": [],
+        "lat": 23.25991,
+        "lon": 77.41263,
+        "accuracy_m": null
+      },
+      "fanout": {
+        "W": 6,
+        "M": 2,
+        "V": 1
+      }
+    },
+    {
+      "id": "q-flood-with-accuracy",
+      "frame": "Q|002|U1|11310H0030|64XWUFHUM63|D561",
+      "septets": 41,
+      "valid": true,
+      "decoded": {
+        "type": "Q",
+        "seq": "002",
+        "uid": "U1",
+        "situation": "flood",
+        "headcount_estimate": 6,
+        "injury": "minor",
+        "mobility": "mobile",
+        "urgency": "high",
+        "needs": [
+          "F",
+          "W"
+        ],
+        "vulnerabilities": [],
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": 10
+      },
+      "fanout": {
+        "F": 6,
+        "W": 12
+      }
+    },
+    {
+      "id": "q-all-bits-set",
+      "frame": "Q|003|FIELD_07|1BA45C35RV|64XWUFHUM6|D471",
+      "septets": 46,
+      "valid": true,
+      "decoded": {
+        "type": "Q",
+        "seq": "003",
+        "uid": "FIELD_07",
+        "situation": "winter_storm",
+        "headcount_estimate": 600,
+        "injury": "fatalities",
+        "mobility": "basement",
+        "urgency": "critical",
+        "needs": [
+          "F",
+          "W",
+          "M",
+          "T",
+          "B",
+          "H",
+          "X",
+          "V",
+          "P",
+          "I",
+          "D",
+          "E"
+        ],
+        "vulnerabilities": [
+          "infants",
+          "elderly",
+          "pregnant",
+          "disabled",
+          "chronic"
+        ],
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null
+      },
+      "fanout": {
+        "F": 600,
+        "W": 1200,
+        "M": 300,
+        "T": 150,
+        "B": 900,
+        "H": 300,
+        "X": 1,
+        "V": 150,
+        "P": 1,
+        "I": 2,
+        "D": 1,
+        "E": 1
+      }
+    },
+    {
+      "id": "q-no-needs",
+      "frame": "Q|999|A1|10000L0000|64XWUFHUM6|6B0B",
+      "septets": 40,
+      "valid": true,
+      "decoded": {
+        "type": "Q",
+        "seq": "999",
+        "uid": "A1",
+        "situation": "general",
+        "headcount_estimate": 1,
+        "injury": "none",
+        "mobility": "mobile",
+        "urgency": "low",
+        "needs": [],
+        "vulnerabilities": [],
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null
+      }
+    },
+    {
+      "id": "q-elderly-infants",
+      "frame": "Q|1000|A2|16100M0EO3|64XWUFHUM6|98D8",
+      "septets": 41,
+      "valid": true,
+      "decoded": {
+        "type": "Q",
+        "seq": "1000",
+        "uid": "A2",
+        "situation": "cyclone",
+        "headcount_estimate": 2,
+        "injury": "none",
+        "mobility": "mobile",
+        "urgency": "medium",
+        "needs": [
+          "B",
+          "I"
+        ],
+        "vulnerabilities": [
+          "infants",
+          "elderly"
+        ],
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null
+      },
+      "fanout": {
+        "B": 3,
+        "I": 2
+      }
+    },
+    {
+      "id": "q-southwest-hemisphere",
+      "frame": "Q|004|A3|12000L0010|3D6W26IDMT|918F",
+      "septets": 40,
+      "valid": true,
+      "decoded": {
+        "type": "Q",
+        "seq": "004",
+        "uid": "A3",
+        "situation": "earthquake",
+        "headcount_estimate": 1,
+        "injury": "none",
+        "mobility": "mobile",
+        "urgency": "low",
+        "needs": [
+          "F"
+        ],
+        "vulnerabilities": [],
+        "lat": -33.45694,
+        "lon": -70.64827,
+        "accuracy_m": null
+      },
+      "fanout": {
+        "F": 1
+      }
+    },
+    {
+      "id": "q-with-hmac",
+      "frame": "Q|005|7F3K|11000H0020|64XWUFHUM6|THUJD7|9350",
+      "septets": 50,
+      "valid": true,
+      "decoded": {
+        "type": "Q",
+        "seq": "005",
+        "uid": "7F3K",
+        "situation": "flood",
+        "headcount_estimate": 1,
+        "injury": "none",
+        "mobility": "mobile",
+        "urgency": "high",
+        "needs": [
+          "W"
+        ],
+        "vulnerabilities": [],
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null,
+        "hmac": "THUJD7"
+      },
+      "fanout": {
+        "W": 2
+      }
+    },
+    {
+      "id": "s-delivered",
+      "frame": "S|004|PLAN101|3|0C46",
+      "septets": 24,
+      "valid": true,
+      "decoded": {
+        "type": "S",
+        "seq": "004",
+        "match_id": "PLAN101",
+        "status": "delivered"
+      }
+    },
+    {
+      "id": "s-ulid-in-transit",
+      "frame": "S|005|01JFQ8Z6M3K9T2V7X4B5N6P8RD|2|A81C",
+      "septets": 43,
+      "valid": true,
+      "decoded": {
+        "type": "S",
+        "seq": "005",
+        "match_id": "01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+        "status": "in_transit"
+      }
+    },
+    {
+      "id": "s-with-hmac",
+      "frame": "S|006|01JFQ8Z6M3K9T2V7X4B5N6P8RD|1|S1M2HX|EECA",
+      "septets": 51,
+      "valid": true,
+      "decoded": {
+        "type": "S",
+        "seq": "006",
+        "match_id": "01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+        "status": "dispatched",
+        "hmac": "S1M2HX"
+      }
+    },
+    {
+      "id": "c-ok",
+      "frame": "C|001|7F3K|01JFQ8Z6M3K9T2V7X4B5N6P8RD|OK|36|3D1F",
+      "septets": 54,
+      "valid": true,
+      "decoded": {
+        "type": "C",
+        "seq": "001",
+        "uid": "7F3K",
+        "match_id": "01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+        "state": "OK",
+        "eta_min": 36
+      }
+    },
+    {
+      "id": "c-duplicate",
+      "frame": "C|001|7F3K|-|DUP|0|65D6",
+      "septets": 29,
+      "valid": true,
+      "decoded": {
+        "type": "C",
+        "seq": "001",
+        "uid": "7F3K",
+        "match_id": null,
+        "state": "DUP",
+        "eta_min": 0
+      }
+    },
+    {
+      "id": "c-spam",
+      "frame": "C|002|7F3K|-|SPAM|0|19C0",
+      "septets": 30,
+      "valid": true,
+      "decoded": {
+        "type": "C",
+        "seq": "002",
+        "uid": "7F3K",
+        "match_id": null,
+        "state": "SPAM",
+        "eta_min": 0
+      }
+    },
+    {
+      "id": "c-status-ack",
+      "frame": "C|005|NGO01|01JFQ8Z6M3K9T2V7X4B5N6P8RD|ACK|0|6EA9",
+      "septets": 55,
+      "valid": true,
+      "decoded": {
+        "type": "C",
+        "seq": "005",
+        "uid": "NGO01",
+        "match_id": "01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+        "state": "ACK",
+        "eta_min": 0
+      }
+    },
+    {
+      "id": "a-food-location-code",
+      "frame": "A|003|PLAN101|NGO_TN_RED_CROSS|F|200|RA|45|5BA5",
+      "septets": 55,
+      "valid": true,
+      "decoded": {
+        "type": "A",
+        "seq": "003",
+        "match_id": "PLAN101",
+        "org_id": "NGO_TN_RED_CROSS",
+        "resource": "F",
+        "quantity": 200,
+        "location_code": "RA",
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null,
+        "eta_min": 45
+      }
+    },
+    {
+      "id": "a-medical-team-is-d",
+      "frame": "A|003|PLAN101|NGO_TN_RED_CROSS|D|1|64XWUFHUM6|45|D7DA",
+      "septets": 61,
+      "valid": true,
+      "decoded": {
+        "type": "A",
+        "seq": "003",
+        "match_id": "PLAN101",
+        "org_id": "NGO_TN_RED_CROSS",
+        "resource": "D",
+        "quantity": 1,
+        "location_code": null,
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null,
+        "eta_min": 45
+      }
+    },
+    {
+      "id": "a-evac-transport-is-v",
+      "frame": "A|003|PLAN101|NGO_TN_RED_CROSS|V|2|64XWUFHUM60|45|4B0E",
+      "septets": 62,
+      "valid": true,
+      "decoded": {
+        "type": "A",
+        "seq": "003",
+        "match_id": "PLAN101",
+        "org_id": "NGO_TN_RED_CROSS",
+        "resource": "V",
+        "quantity": 2,
+        "location_code": null,
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": 1,
+        "eta_min": 45
+      }
+    },
+    {
+      "id": "a-heavy-equipment-is-e",
+      "frame": "A|003|PLAN101|NGO_TN_RED_CROSS|E|1|D2|45|2678",
+      "septets": 53,
+      "valid": true,
+      "decoded": {
+        "type": "A",
+        "seq": "003",
+        "match_id": "PLAN101",
+        "org_id": "NGO_TN_RED_CROSS",
+        "resource": "E",
+        "quantity": 1,
+        "location_code": "D2",
+        "lat": 12.9249,
+        "lon": 80.1,
+        "accuracy_m": null,
+        "eta_min": 45
+      }
+    },
+    {
+      "id": "g-ngo-offer",
+      "frame": "G|001|NGO_ALPHA|2N35R432A|6QR6VFBQ33|9C54",
+      "septets": 46,
+      "valid": true,
+      "decoded": {
+        "type": "G",
+        "seq": "001",
+        "org_id": "NGO_ALPHA",
+        "org_type": "ngo",
+        "resources": [
+          "F",
+          "W",
+          "M",
+          "T",
+          "B",
+          "H",
+          "X",
+          "V",
+          "P",
+          "I",
+          "D",
+          "E"
+        ],
+        "capacity": 500,
+        "radius_km": 50,
+        "eta_hours": 2,
+        "availability": "available",
+        "lat": 23.25991,
+        "lon": 77.41263,
+        "accuracy_m": null
+      }
+    },
+    {
+      "id": "g-hospital-limited",
+      "frame": "G|002|HOSPITAL_APEX|2P0SK020L|64XWUFHUM6|7435",
+      "septets": 50,
+      "valid": true,
+      "decoded": {
+        "type": "G",
+        "seq": "002",
+        "org_id": "HOSPITAL_APEX",
+        "org_type": "hospital",
+        "resources": [
+          "M",
+          "D"
+        ],
+        "capacity": 10,
+        "radius_km": 25,
+        "eta_hours": 0.5,
+        "availability": "limited",
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null
+      }
+    },
+    {
+      "id": "n-exact-quantity-300",
+      "frame": "N|007|NGO01|RA|F|300|H|DA28",
+      "septets": 34,
+      "valid": true,
+      "decoded": {
+        "type": "N",
+        "seq": "007",
+        "org_id": "NGO01",
+        "location_code": "RA",
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null,
+        "resource": "F",
+        "quantity": 300,
+        "urgency": "high"
+      }
+    },
+    {
+      "id": "n-bhopal-code",
+      "frame": "N|008|NGO01|BA|W|40|C|450B",
+      "septets": 33,
+      "valid": true,
+      "decoded": {
+        "type": "N",
+        "seq": "008",
+        "org_id": "NGO01",
+        "location_code": "BA",
+        "lat": 23.2599,
+        "lon": 77.4126,
+        "accuracy_m": null,
+        "resource": "W",
+        "quantity": 40,
+        "urgency": "critical"
+      }
+    },
+    {
+      "id": "n-decimal-location",
+      "frame": "N|009|NGO01|-33.45694,-70.64827|T|5|L|837F",
+      "septets": 49,
+      "valid": true,
+      "decoded": {
+        "type": "N",
+        "seq": "009",
+        "org_id": "NGO01",
+        "location_code": null,
+        "lat": -33.45694,
+        "lon": -70.64827,
+        "accuracy_m": null,
+        "resource": "T",
+        "quantity": 5,
+        "urgency": "low"
+      }
+    },
+    {
+      "id": "m-crisis",
+      "frame": "M|014|RA|CR|9|F300;W150|85A7",
+      "septets": 34,
+      "valid": true,
+      "decoded": {
+        "type": "M",
+        "seq": "014",
+        "location_code": "RA",
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null,
+        "marker_type": "crisis",
+        "severity": 9,
+        "data": {
+          "F": 300,
+          "W": 150
+        }
+      }
+    },
+    {
+      "id": "m-shelter-no-data",
+      "frame": "M|015|64XWUFHUM6|SH|1|-|ADD7",
+      "septets": 34,
+      "valid": true,
+      "decoded": {
+        "type": "M",
+        "seq": "015",
+        "location_code": null,
+        "lat": 13.0827,
+        "lon": 80.2707,
+        "accuracy_m": null,
+        "marker_type": "shelter",
+        "severity": 1,
+        "data": {}
+      }
+    },
+    {
+      "id": "bad-empty",
+      "frame": "",
+      "valid": false,
+      "error": "EMPTY"
+    },
+    {
+      "id": "bad-unknown-type",
+      "frame": "Z|001|A1|71F5",
+      "valid": false,
+      "error": "UNKNOWN_TYPE"
+    },
+    {
+      "id": "bad-plain-text",
+      "frame": "HELP US",
+      "valid": false,
+      "error": "UNKNOWN_TYPE"
+    },
+    {
+      "id": "bad-v1-xor-checksum",
+      "frame": "Q|001|7F3K|15223C03Q0|6QR6VFBQ33|7F",
+      "valid": false,
+      "error": "BAD_CRC"
+    },
+    {
+      "id": "bad-swapped-quantity-digits",
+      "frame": "N|007|NGO01|RA|F|030|H|DA28",
+      "valid": false,
+      "error": "BAD_CRC"
+    },
+    {
+      "id": "bad-lowercase-crc",
+      "frame": "Q|001|7F3K|15223C03Q0|6QR6VFBQ33|170e",
+      "valid": false,
+      "error": "BAD_CRC"
+    },
+    {
+      "id": "bad-s-zero-crc",
+      "frame": "S|001|PLAN101|3|0000",
+      "valid": false,
+      "error": "BAD_CRC"
+    },
+    {
+      "id": "bad-q-missing-field",
+      "frame": "Q|001|7F3K|15223C03Q0|E1A9",
+      "valid": false,
+      "error": "FIELD_COUNT"
+    },
+    {
+      "id": "bad-s-extra-fields",
+      "frame": "S|001|PLAN101|3|AAAAAA|AAAAAA|B5EB",
+      "valid": false,
+      "error": "FIELD_COUNT"
+    },
+    {
+      "id": "bad-seq-zero",
+      "frame": "S|000|PLAN101|3|5D01",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "seq"
+    },
+    {
+      "id": "bad-seq-short",
+      "frame": "S|01|PLAN101|3|B7C2",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "seq"
+    },
+    {
+      "id": "bad-uid-script-injection",
+      "frame": "Q|001|<IMG SRC=X>|15223C03Q0|64XWUFHUM6|4AB0",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "uid"
+    },
+    {
+      "id": "bad-q-schema-version",
+      "frame": "Q|001|7F3K|95223C03Q0|64XWUFHUM6|CCEE",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "payload"
+    },
+    {
+      "id": "bad-q-situation",
+      "frame": "Q|001|7F3K|1Z223C03Q0|64XWUFHUM6|5DF3",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "payload"
+    },
+    {
+      "id": "bad-q-needs-overflow",
+      "frame": "Q|001|7F3K|15223CZZZ0|64XWUFHUM6|3C9C",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "payload"
+    },
+    {
+      "id": "bad-q-vulnerability-overflow",
+      "frame": "Q|001|7F3K|15223C03QW|64XWUFHUM6|B833",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "payload"
+    },
+    {
+      "id": "bad-q-latitude-range",
+      "frame": "Q|001|7F3K|15223C03Q0|ZZZZZ00000|FDE1",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "geo"
+    },
+    {
+      "id": "bad-status-code",
+      "frame": "S|001|PLAN101|9|2402",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "status"
+    },
+    {
+      "id": "bad-resource-unknown",
+      "frame": "N|007|NGO01|RA|U|300|H|35D1",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "resource"
+    },
+    {
+      "id": "bad-quantity-zero",
+      "frame": "N|007|NGO01|RA|F|0|H|26EB",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "quantity"
+    },
+    {
+      "id": "bad-location-unresolved",
+      "frame": "N|007|NGO01|ZZ|F|300|H|C726",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "location"
+    },
+    {
+      "id": "bad-ack-state",
+      "frame": "C|001|7F3K|-|MAYBE|0|06DD",
+      "valid": false,
+      "error": "BAD_FIELD",
+      "field": "state"
+    },
+    {
+      "id": "bad-hmac-forged",
+      "frame": "S|006|PLAN101|1|AAAAAA|DC51",
+      "valid": false,
+      "error": "BAD_HMAC",
+      "field": "hmac"
+    },
+    {
+      "id": "bad-not-gsm7",
+      "frame": "N|007|NGO01|RA|F|३००|H|0000",
+      "valid": false,
+      "error": "NOT_GSM7"
+    },
+    {
+      "id": "bad-too-long",
+      "frame": "M|016|RA|CR|9|F99999;W99999;M99999;T99999;B99999;H99999;X99999;V99999;P99999;I99999;D99999;E99999;F99999;W99999;M99999;T99999;B99999;H99999;X99999;V99999;P99999;I99999;D99999;E99999|B718",
+      "valid": false,
+      "error": "TOO_LONG"
+    }
+  ]
+}

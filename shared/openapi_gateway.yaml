@@ -634,11 +634,13 @@ paths:
         - admin
       responses:
         '200':
-          description: Caller's gateway registration and live status
+          description: Caller's gateway registration and live status, or unregistered indicator
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GatewayRegistration'
+                oneOf:
+                  - $ref: '#/components/schemas/GatewayRegistration'
+                  - $ref: '#/components/schemas/UnregisteredGatewayResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -672,6 +674,15 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/RegionKey'
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of active gateways to return (default 5, clamped 1..5)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5
+            default: 5
         - name: If-None-Match
           in: header
           required: false
@@ -688,6 +699,10 @@ paths:
               description: Entity tag representing the current active gateway directory version
               schema:
                 type: string
+            Cache-Control:
+              description: Caching directive for conditional ETag polling
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -697,6 +712,10 @@ paths:
           headers:
             ETag:
               description: Unchanged entity tag
+              schema:
+                type: string
+            Cache-Control:
+              description: Caching directive for conditional ETag polling
               schema:
                 type: string
         '400':
@@ -758,9 +777,12 @@ paths:
       tags: [SMS]
       summary: Ingest a raw inbound SMS frame from an active volunteer gateway
       description: |
-        Accepts raw inbound `Q|`, `S|`, `N|`, or `G|` frames forwarded by an approved
-        volunteer gateway (`gateway_status == "active"`). `sender_phone` is hashed
-        immediately into a salted `sender_hash` and is never persisted raw.
+        Accepts raw inbound `Q|`, `S|`, or `N|` frames forwarded by an approved
+        volunteer gateway (`gateway_status == "active"`). Unauthenticated `G|`
+        (provider offer) SMS frames are rejected/unsupported in v2.0; depot
+        registration requires Cognito-authenticated `POST /api/v1/offers`.
+        `sender_phone` is hashed immediately into a salted `sender_hash` and is
+        never persisted raw.
       x-required-roles:
         - volunteer_gw
       x-gateway-status-required: active
@@ -1812,10 +1834,24 @@ components:
           type: string
           minLength: 1
           maxLength: 80
+        carrier:
+          type: string
+          minLength: 1
+          maxLength: 40
         battery_pct:
           type: integer
           minimum: 0
           maximum: 100
+
+    UnregisteredGatewayResponse:
+      type: object
+      additionalProperties: false
+      required: [registered, status]
+      properties:
+        registered:
+          const: false
+        status:
+          const: unregistered
 
     GatewayRegistration:
       type: object
@@ -1845,6 +1881,9 @@ components:
           type: string
           minLength: 1
           maxLength: 80
+        carrier:
+          type: ['string', 'null']
+          maxLength: 40
         gateway_status:
           $ref: '#/components/schemas/GatewayStatus'
         connection_state:
@@ -1887,6 +1926,9 @@ components:
           $ref: '#/components/schemas/RegionKey'
         phone_e164:
           $ref: '#/components/schemas/PhoneE164'
+        carrier:
+          type: ['string', 'null']
+          maxLength: 40
         connection_state:
           $ref: '#/components/schemas/GatewayConnectionState'
         battery_pct:
@@ -1944,9 +1986,9 @@ components:
       properties:
         frame:
           type: string
-          pattern: '^[QSNG]\|.+\|[0-9A-F]{4}$'
+          pattern: '^[QSN]\|.+\|[0-9A-F]{4}$'
           maxLength: 160
-          description: Raw inbound GSM-7 SMS frame (`Q|`, `S|`, `N|`, or `G|`) with 4-hex-char CRC-16/CCITT-FALSE.
+          description: Raw inbound GSM-7 SMS frame (`Q|`, `S|`, or `N|`) with 4-hex-char CRC-16/CCITT-FALSE. Unauthenticated `G|` provider offer frames are rejected/unsupported in v2.0.
         sender_phone:
           $ref: '#/components/schemas/PhoneE164'
           description: Immediately hashed into salted `sender_hash` and discarded; never stored raw.

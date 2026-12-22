@@ -16,6 +16,11 @@ import androidx.navigation.compose.rememberNavController
 import org.humanitarian.fieldapp.appContainer
 import org.humanitarian.fieldapp.core.auth.AuthState
 import org.humanitarian.fieldapp.core.auth.FieldUid
+import org.humanitarian.fieldapp.core.auth.Role
+import org.humanitarian.fieldapp.field.missions.MissionsScreen
+import org.humanitarian.fieldapp.field.missions.MissionsViewModel
+import org.humanitarian.fieldapp.field.reports.ReportsScreen
+import org.humanitarian.fieldapp.field.reports.ReportsViewModel
 import org.humanitarian.fieldapp.field.FieldHomeScreen
 import org.humanitarian.fieldapp.field.send.FieldModule
 import org.humanitarian.fieldapp.field.sos.AndroidLocationSource
@@ -38,6 +43,8 @@ object Routes {
     const val SETTINGS = "settings"
     const val SOS = "field/sos"
     const val SOS_SENT = "sos_sent"
+    const val REPORTS = "field/reports"
+    const val MISSIONS = "field/missions"
 }
 
 @Composable
@@ -74,7 +81,14 @@ fun PactNavHost() {
         }
         composable(Routes.FIELD) { entry ->
             val justSent by entry.savedStateHandle.getStateFlow(Routes.SOS_SENT, false).collectAsState()
-            if (authState is AuthState.SignedIn) FieldHomeScreen(onNewSos = { nav.navigate(Routes.SOS) }, justSent = justSent)
+            val s = authState as? AuthState.SignedIn ?: return@composable
+            val isProvider = s.claims.hasRole(Role.PROVIDER) && s.claims.orgId != null
+            FieldHomeScreen(
+                onNewSos = { nav.navigate(Routes.SOS) },
+                onReports = { nav.navigate(Routes.REPORTS) },
+                onMissions = if (isProvider) { { nav.navigate(Routes.MISSIONS) } } else null,
+                justSent = justSent,
+            )
         }
         composable(Routes.SOS) {
             val s = authState as? AuthState.SignedIn ?: return@composable
@@ -96,6 +110,49 @@ fun PactNavHost() {
                 },
                 onCancel = { nav.popBackStack() },
             )
+        }
+        composable(Routes.REPORTS) {
+            val s = authState as? AuthState.SignedIn ?: return@composable
+            val context = LocalContext.current
+            val uid = FieldUid.fromSub(s.claims.sub)
+            val taxonomy = container.codec.taxonomy
+            val vm: ReportsViewModel = viewModel(factory = viewModelFactory {
+                initializer {
+                    val chain = FieldModule.chain(context)
+                    ReportsViewModel(
+                        uid = uid,
+                        reports = container.db.reports().observeAll(),
+                        needs = container.db.outbox().observeNeeds(),
+                        statuses = container.db.outbox().observeStatuses(),
+                        statusKey = { code -> taxonomy.byCode("statuses")[code]?.key },
+                        sync = { container.matchSync.sync(orgId = null, fieldUid = uid) },
+                        submitStatus = { matchId, code -> chain.submitStatus(uid, matchId, code) },
+                        retrySms = { chain.retrySms(it) },
+                    )
+                }
+            })
+            ReportsScreen(vm, taxonomy, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.MISSIONS) {
+            val s = authState as? AuthState.SignedIn ?: return@composable
+            val orgId = s.claims.orgId ?: return@composable
+            val context = LocalContext.current
+            val taxonomy = container.codec.taxonomy
+            val vm: MissionsViewModel = viewModel(factory = viewModelFactory {
+                initializer {
+                    val chain = FieldModule.chain(context)
+                    MissionsViewModel(
+                        orgId = orgId,
+                        missions = container.db.missions().observe(orgId),
+                        statuses = container.db.outbox().observeStatuses(),
+                        statusKey = { code -> taxonomy.byCode("statuses")[code]?.key },
+                        sync = { container.matchSync.sync(orgId = orgId, fieldUid = null) },
+                        submitStatus = { matchId, code, serverSeq -> chain.submitStatus(orgId, matchId, code, serverSeq) },
+                        retrySms = { chain.retrySms(it) },
+                    )
+                }
+            })
+            MissionsScreen(vm, taxonomy, onBack = { nav.popBackStack() })
         }
         composable(Routes.RELAY) { if (authState is AuthState.SignedIn) RelayHomeScreen() }
         composable(Routes.SETTINGS) { ServerSettingsScreen(container.serverConfig, container.deviceSettings, onDone = { nav.popBackStack() }) }

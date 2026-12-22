@@ -140,3 +140,25 @@ data class SyncMeta(
     @PrimaryKey val key: String,
     val value: String,
 )
+
+/**
+ * A delivery this phone is involved in (ABE-07). Providers get them from A| SMS frames or
+ * GET /matches; [items] merges every allocation of the match ("W:12;M:3").
+ * Coordinates are the masked (2-decimal) ones until a two-party reveal.
+ */
+@Entity(tableName = "missions")
+data class Mission(
+    @PrimaryKey @ColumnInfo(name = "match_id") val matchId: String,
+    @ColumnInfo(name = "org_id") val orgId: String,
+    val items: String,
+    val lat: Double?,
+    val lon: Double?,
+    @ColumnInfo(name = "eta_min") val etaMin: Int?,
+    /** Status key as last confirmed by the server (assigned, in_transit, delivered, ...). */
+    val status: String,
+    /** Highest status seq the server is known to hold; new updates must go above it. */
+    @ColumnInfo(name = "status_seq") val statusSeq: Int?,
+    /** "sms" (A| frame) or "http" (GET /matches). */
+    val source: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)

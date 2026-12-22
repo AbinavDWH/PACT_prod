@@ -7,10 +7,12 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import org.humanitarian.fieldapp.core.ContainerOwner
 import org.humanitarian.fieldapp.core.network.hasValidatedInternet
+import org.humanitarian.fieldapp.field.ack.FieldInbox
 
 /** field/-only singletons built on top of the core container (core/ must not know field/). */
 object FieldModule {
     @Volatile private var chain: FieldSendChain? = null
+    @Volatile private var inbox: FieldInbox? = null
     // Holds only the Application context (AndroidSmsTransport stores applicationContext), so no leak.
     @SuppressLint("StaticFieldLeak")
     @Volatile private var transport: AndroidSmsTransport? = null
@@ -24,6 +26,15 @@ object FieldModule {
 
     fun smsTransport(context: Context): AndroidSmsTransport =
         transport ?: synchronized(this) { transport ?: AndroidSmsTransport(context).also { transport = it } }
+
+    fun inbox(context: Context): FieldInbox = inbox ?: synchronized(this) {
+        inbox ?: run {
+            val app = context.applicationContext
+            val c = (app as ContainerOwner).container
+            val sendChain = chain(app)
+            FieldInbox(c.db, c.codec, onAck = { sendChain.onAck(it) })
+        }.also { inbox = it }
+    }
 
     fun chain(context: Context): FieldSendChain = chain ?: synchronized(this) {
         chain ?: run {

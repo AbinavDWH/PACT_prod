@@ -47,6 +47,7 @@ class FieldSendChainTest : DbTestBase() {
     }
 
     private lateinit var chain: FieldSendChain
+    private lateinit var http: OutboxSender
 
     private val report = SosReport("5", "2", "2", "3", "C", setOf("W", "M", "V"), emptySet(), 23.25991, 77.41263)
     private val need = CreateNeedRequest(uid = "", situation = "5", headcount = "2", injury = "2", mobility = "3", urgency = "C",
@@ -54,9 +55,10 @@ class FieldSendChainTest : DbTestBase() {
 
     @Before fun start() {
         server.start()
+        http = OutboxSender(db, { server.pactApi(readTimeoutMs = 300) }) { clock }
         chain = FieldSendChain(
             db = db, codec = SharedContracts.codec, seq = SeqAllocator(db),
-            http = OutboxSender(db, { server.pactApi(readTimeoutMs = 300) }) { clock },
+            http = http,
             sms = sms, scheduler = scheduler, isOnline = { online }, ownPhoneE164 = { ownPhone }, now = { clock },
         )
         runBlocking { db.gateways().insertAll(listOf(gateway("GW1", 1, "+919000000001"), gateway("GW2", 2, "+919000000002"), gateway("GW3", 3, "+919000000003"))) }
@@ -288,5 +290,45 @@ class FieldSendChainTest : DbTestBase() {
         assertEquals(OutboxStatus.QUEUED, item(id).status)
         assertEquals(listOf(id), smsRetries)
         assertEquals(1, httpKicks)
+    }
+
+    // ABE-07: S frames for mission / follow-up status updates
+
+    private val statusOk = """{"match_id":"M1","status":"delivered","previous_status":"in_transit","status_code":"3","seq":42,"updated_at":"2026-12-22T10:00:00Z"}"""
+
+    @Test
+    fun statusUpdateGoesOverHttpsNumberedAboveTheServer() = runBlocking {
+        server.enqueue(MockResponse().setBody(statusOk))
+        val id = chain.submitStatus("ORG1", "M1", "3", serverSeq = 41)
+        val it = item(id)
+        assertEquals(OutboxStatus.SENT_HTTP, it.status)
+        assertEquals(42, it.seq)
+        val req = server.takeRequest()
+        assertEquals("/api/v1/matches/M1/status", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body, "\"seq\":42" in body && "\"s_frame\":\"${it.frame}\"" in body && it.frame.startsWith("S|042|M1|3|"))
+    }
+
+    @Test
+    fun offlineStatusUpdateGoesToAVolunteerAndIsAckedByMatchAndSeq() = runBlocking {
+        online = false
+        val id = chain.submitStatus("ORG1", "M1", "2")
+        assertEquals(OutboxStatus.SMS_SENT, item(id).status)
+        assertTrue(smsSent.single().second.startsWith("S|001|M1|2|"))
+        // The backend acknowledges an S frame with uid = provider, the match id and the same seq.
+        assertTrue(chain.onAck(SharedContracts.codec.parse(SharedContracts.codec.build("C", "001", "ORG1", "M1", "ACK", 0))))
+        assertEquals(OutboxStatus.ACKED, item(id).status)
+    }
+
+    @Test
+    fun replayOfAStatusThatMayHaveArrivedCountsAsSentOnConflict() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503))
+        val id = chain.submitStatus("ORG1", "M1", "3")
+        assertTrue(item(id).httpMaybeDelivered)
+        assertTrue(smsSent.isEmpty()) // never both channels while uncertain
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"CONFLICT","message":"Stale"}"""))
+        http.drain()
+        assertEquals(OutboxStatus.SENT_HTTP, item(id).status)
+        assertEquals(0, smsSent.size)
     }
 }

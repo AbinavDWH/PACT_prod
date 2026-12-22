@@ -23,12 +23,14 @@ class Converters {
  * field/ and relay/ packages never share rows.
  */
 @Database(
-    entities = [CachedGateway::class, OutboxItem::class, SubmittedReport::class, RelayInboundItem::class, SyncMeta::class],
-    version = 2,
+    entities = [CachedGateway::class, OutboxItem::class, SubmittedReport::class, RelayInboundItem::class, SyncMeta::class, Mission::class],
+    version = 3,
     exportSchema = true,
     autoMigrations = [
         // v2: field_outbox_queue.sms_tried (ABE-05 failover history).
         AutoMigration(from = 1, to = 2),
+        // v3: missions (ABE-07 provider deliveries).
+        AutoMigration(from = 2, to = 3),
     ],
 )
 @TypeConverters(Converters::class)
@@ -38,6 +40,7 @@ abstract class PactDatabase : RoomDatabase() {
     abstract fun reports(): ReportDao
     abstract fun relayInbound(): RelayInboundDao
     abstract fun syncMeta(): SyncMetaDao
+    abstract fun missions(): MissionDao
 
     suspend fun <R> transaction(block: suspend () -> R): R = withTransaction(block)
 

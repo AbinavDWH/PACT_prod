@@ -15,6 +15,7 @@ import org.humanitarian.fieldapp.core.db.SeqAllocator
 import org.humanitarian.fieldapp.core.db.SubmittedReport
 import org.humanitarian.fieldapp.core.network.CreateNeedRequest
 import org.humanitarian.fieldapp.core.network.NetworkModule
+import org.humanitarian.fieldapp.core.network.UpdateMatchStatusRequest
 import org.humanitarian.fieldapp.core.sync.OutboxLock
 import org.humanitarian.fieldapp.core.sync.OutboxSender
 import java.util.UUID
@@ -94,6 +95,38 @@ class FieldSendChain(
         return clientId
     }
 
+    /**
+     * Queue a delivery status update (S frame) for [matchId] and start sending it.
+     * [senderId] is the provider's org_id, or the field user's uid for self_resolved /
+     * still_waiting. [serverSeq] is the match's last known status_seq: the backend only
+     * applies an update numbered above it, on HTTPS and SMS alike, so a duplicate is harmless.
+     */
+    suspend fun submitStatus(senderId: String, matchId: String, statusCode: String, serverSeq: Int = 0): String {
+        val clientId = UUID.randomUUID().toString()
+        val t = now()
+        db.transaction {
+            val n = seq.next(senderId, above = serverSeq)
+            val frame = codec.buildSFrame(n, matchId, statusCode)
+            val body = UpdateMatchStatusRequest(seq = n, source = "app", status = statusCode, sFrame = frame)
+            db.outbox().insert(
+                OutboxItem(
+                    clientId = clientId, kind = OutboxKind.STATUS, seq = n, uid = senderId, frame = frame,
+                    httpBody = NetworkModule.json.encodeToString(UpdateMatchStatusRequest.serializer(), body),
+                    matchId = matchId, createdAt = t, updatedAt = t,
+                ),
+            )
+        }
+        withContext(NonCancellable) {
+            try {
+                process(clientId)
+            } catch (_: Exception) {
+                scheduler.scheduleSmsRetry(clientId, SMS_RETRY_MS)
+                scheduler.kickHttp()
+            }
+        }
+        return clientId
+    }
+
     /** Next step for a QUEUED item: HTTPS if possible, otherwise the SMS chain. */
     suspend fun process(clientId: String) = OutboxLock.mutex.withLock {
         val item = db.outbox().byClientId(clientId) ?: return@withLock
@@ -146,7 +179,14 @@ class FieldSendChain(
         val n = (frame["seq"] as String).toInt()
         val state = frame["state"] as String
         val t = now()
-        val item = db.outbox().byUidSeq(uid, n)
+        // An S update is acknowledged with the match id and its own seq (uid = the provider).
+        (frame["match_id"] as String?)?.let { db.outbox().statusByMatchSeq(it, n) }?.let { status ->
+            if (status.status in setOf(OutboxStatus.QUEUED, OutboxStatus.SMS_SENT)) {
+                db.outbox().update(status.copy(status = OutboxStatus.ACKED, ackDeadlineAt = null, lastError = null, updatedAt = t))
+            }
+            return@withLock true
+        }
+        val item = db.outbox().byUidSeq(uid, n)?.takeIf { it.kind == OutboxKind.NEED }
         val report = db.reports().byUidSeq(uid, n)
         if (item == null && report == null) return@withLock false
         if (item != null && item.status in setOf(OutboxStatus.QUEUED, OutboxStatus.SMS_SENT)) {

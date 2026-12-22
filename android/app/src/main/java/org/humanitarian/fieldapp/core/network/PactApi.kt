@@ -33,6 +33,13 @@ interface PactApi {
     @POST("api/v1/gateways/me/outbox/{id}/ack")
     suspend fun outboxAck(@Path("id") outboxId: String, @Body body: OutboxAckRequest): OutboxAckResponse
 
+    @GET("api/v1/matches")
+    suspend fun listMatches(
+        @Query("status") status: String? = null,
+        @Query("limit") limit: Int? = null,
+        @Query("cursor") cursor: String? = null,
+    ): MatchListResponse
+
     @POST("api/v1/matches/{id}/status")
     suspend fun updateMatchStatus(@Path("id") matchId: String, @Body body: UpdateMatchStatusRequest): UpdateMatchStatusResponse
 }

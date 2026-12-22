@@ -33,13 +33,20 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 /** Field client entry point: SOS button, volunteer relay status and SMS fallback. */
 @Composable
-fun FieldHomeScreen(onNewSos: () -> Unit, justSent: Boolean = false, vm: FieldHomeViewModel = viewModel()) {
+fun FieldHomeScreen(
+    onNewSos: () -> Unit,
+    onReports: () -> Unit,
+    /** Null unless the user is a provider with an org (A| allocations are addressed to it). */
+    onMissions: (() -> Unit)?,
+    justSent: Boolean = false,
+    vm: FieldHomeViewModel = viewModel(),
+) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
-    var smsGranted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED)
-    }
-    val askSms = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { smsGranted = it }
+    fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+    // SEND_SMS for the SOS fallback, RECEIVE_SMS for the volunteer's C|/A| replies (ABE-07).
+    var smsGranted by remember { mutableStateOf(SMS_PERMISSIONS.all(::granted)) }
+    val askSms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { smsGranted = SMS_PERMISSIONS.all(::granted) }
 
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -55,6 +62,8 @@ fun FieldHomeScreen(onNewSos: () -> Unit, justSent: Boolean = false, vm: FieldHo
             Text("SOS saved on this phone and being sent. Keep the app installed until it is confirmed.",
                 color = MaterialTheme.colorScheme.primary)
         }
+        OutlinedButton(onClick = onReports, modifier = Modifier.fillMaxWidth()) { Text("My reports") }
+        onMissions?.let { OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Assigned missions") } }
         if (state.pending > 0) Text("${state.pending} report(s) waiting to be delivered", color = MaterialTheme.colorScheme.primary)
 
         Card(Modifier.fillMaxWidth()) {
@@ -76,10 +85,12 @@ fun FieldHomeScreen(onNewSos: () -> Unit, justSent: Boolean = false, vm: FieldHo
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Allow SMS fallback", style = MaterialTheme.typography.titleMedium)
                     Text("Without internet, your SOS is sent as a short coded SMS to a volunteer, who forwards it. " +
-                        "The app only sends SMS for your own reports.")
-                    OutlinedButton(onClick = { askSms.launch(Manifest.permission.SEND_SMS) }) { Text("Allow SMS") }
+                        "The app only sends SMS for your own reports, and only reads replies that come from a volunteer.")
+                    OutlinedButton(onClick = { askSms.launch(SMS_PERMISSIONS) }) { Text("Allow SMS") }
                 }
             }
         }
     }
 }
+
+private val SMS_PERMISSIONS = arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)

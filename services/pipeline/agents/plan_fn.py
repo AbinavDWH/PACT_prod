@@ -1,11 +1,13 @@
-"""Plans one attempt: A2 Triage, A3 Geo Matcher and A4 Advocates.
+"""Plans one attempt, from A2 Triage to A7 Redactor.
 
-Input:  {"run_id", "request_id", "attempt", "excluded_provider_ids"?, "triage"?}
-Output: the input plus {"outcome", "triage", "candidates", "debate"}. `outcome` is "planned"
-        or "no_match". On a replan, pass `triage` back in so it is not repeated.
+Input:  {"run_id", "request_id", "attempt", "excluded_provider_ids"?, "pinned_provider_id"?,
+         "triage"?}. On a replan, pass `triage` back in so it is not repeated.
+Output: the input plus {"outcome", "triage", "candidates"}. `outcome` is "planned" or
+        "no_match". When planned, also {"options", "recommended_option_id", "reasoning",
+        "review"}: `options` is for commit_fn, `review` is what the admin may see.
 
-Step Functions keeps inputs and outputs in its history, so they carry no coordinates, phone
-data or notes.
+Step Functions keeps inputs and outputs in its history, so they carry no exact coordinates,
+phone data or notes.
 """
 import asyncio
 import json
@@ -17,8 +19,11 @@ import boto3
 from agents import llm as llm_module
 from agents import tools
 from agents.advocates import run_advocates
+from agents.arbiter import run_arbiter
 from agents.event_broadcaster import EventBroadcaster
 from agents.geo_matcher import run_geo_match
+from agents.redactor import run_redactor
+from agents.solver import run_solver
 from agents.triage import run_triage
 
 
@@ -70,16 +75,24 @@ class Planner:
                 candidates = await run_geo_match(
                     _scan(self._offers), triage["needs"], destination, attempt=attempt,
                     excluded_provider_ids=excluded, http=http, events=events)
-                result = {**event, "triage": triage, "candidates": candidates, "debate": []}
+                result = {**event, "triage": triage, "candidates": candidates}
                 if not candidates:
                     await events.emit_safely("A3", "run.completed", {
                         "outcome": "no_match", "match_id": None,
                         "error": "No depot has what is needed"})
                     return {**result, "outcome": "no_match"}
-                result["debate"] = await run_advocates(
+                await run_advocates(
                     candidates, triage["needs"], triage["priority"], attempt=attempt, llm=llm,
                     events=events)
-                return {**result, "outcome": "planned"}
+                options = await run_solver(
+                    triage["needs"], candidates, attempt=attempt, events=events,
+                    pinned_provider_id=event.get("pinned_provider_id"))
+                recommendation = await run_arbiter(
+                    options, triage, attempt=attempt, llm=llm, events=events)
+                review = await run_redactor(
+                    request, triage, options, recommendation, attempt=attempt, events=events)
+                return {**result, "outcome": "planned", "options": options, **recommendation,
+                        "review": review}
         finally:
             if groq is not None:
                 await groq.close()

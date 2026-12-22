@@ -1,9 +1,11 @@
-"""Short display text from Groq, with a deterministic fallback.
+"""Short text and choices from Groq, with a deterministic fallback.
 
-The model never decides anything: scores, matches and quantities come from code, and the text
-is only shown to people. Text that contains a number we did not give the model is discarded.
+Scores, matches and quantities always come from code. The model writes text for people to
+read, and may pick from a fixed list. Text that contains a number we did not give the model
+is discarded.
 """
 import asyncio
+import json
 import logging
 import os
 import re
@@ -20,6 +22,8 @@ TIMEOUT_SECONDS = 8.0
 # Covers the model's hidden reasoning as well as about 60 words of answer.
 MAX_TOKENS = 500
 MAX_CHARS = 1_000
+_RULES = ("Use only the facts given. Do not add numbers, names, places or promises that are not "
+          "in them.")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
@@ -53,30 +57,66 @@ class Llm:
 
     async def write(self, *, role: str, facts: str, fallback: str) -> tuple[str, bool]:
         """Return (text, simulated). `facts` is everything the model may use."""
+        answer = await self._ask(f"{role} Write at most 2 short sentences of plain text. "
+                                 f"{_RULES}", facts)
+        text = self._checked(answer, facts)
+        return (fallback, True) if text is None else (text, False)
+
+    async def choose(self, *, role: str, facts: str, choices: tuple[str, ...],
+                     fallback: tuple[str, str]) -> tuple[str, str, bool]:
+        """Return (choice, reason, simulated). The choice is always one of `choices`.
+
+        Needs a model with strict structured outputs, such as the default one.
+        """
+        schema = {
+            "type": "object", "additionalProperties": False, "required": ["choice", "reason"],
+            "properties": {"choice": {"type": "string", "enum": list(choices)},
+                           "reason": {"type": "string"}}}
+        answer = await self._ask(
+            f"{role} Give the reason in at most 2 short sentences. {_RULES}", facts,
+            response_format={"type": "json_schema", "json_schema": {
+                "name": "recommendation", "strict": True, "schema": schema}})
+        try:
+            data = json.loads(answer)
+            choice, reason = data["choice"], self._checked(data["reason"], facts)
+        except (KeyError, TypeError, ValueError):
+            choice = reason = None
+        if choice not in choices or reason is None:
+            return *fallback, True
+        return choice, reason, False
+
+    @staticmethod
+    def _checked(text: str | None, facts: str) -> str | None:
+        """The text on one line, or None if it cannot be shown."""
+        if not isinstance(text, str):
+            return None
+        text = " ".join(text.split())
+        if not text or len(text) > MAX_CHARS:
+            return None
+        if not _numbers(text) <= _numbers(facts):
+            log.warning("Groq answer discarded: it contained numbers we did not provide")
+            return None
+        return text
+
+    async def _ask(self, system: str, facts: str, **options) -> str | None:
+        """The raw answer, or None if there is no key or the call failed or was cut off."""
         if self._client is None:
-            return fallback, True
-        options = {}
+            return None
         if self._model.startswith("openai/gpt-oss"):
-            options = {"reasoning_effort": "low", "include_reasoning": False}
+            options |= {"reasoning_effort": "low", "include_reasoning": False}
         try:
             async with asyncio.timeout(TIMEOUT_SECONDS):
                 answer = await self._client.chat.completions.create(
                     model=self._model, temperature=0.3, max_completion_tokens=MAX_TOKENS,
                     messages=[
-                        {"role": "system", "content": f"{role} Write at most 2 short sentences of "
-                         "plain text. Use only the facts given. Do not add numbers, names, "
-                         "places or promises that are not in them."},
+                        {"role": "system", "content": system},
                         {"role": "user", "content": facts}],
                     **options)
             choice = answer.choices[0]
-            text = " ".join((choice.message.content or "").split())
         except Exception as err:  # any AI failure must leave the SOS unaffected
             log.warning("Groq call failed: %s", type(err).__name__)
-            return fallback, True
-        if not text or choice.finish_reason != "stop" or len(text) > MAX_CHARS:
-            log.warning("Groq answer unusable: finish=%s chars=%d", choice.finish_reason, len(text))
-            return fallback, True
-        if not _numbers(text) <= _numbers(facts):
-            log.warning("Groq answer discarded: it contained numbers we did not provide")
-            return fallback, True
-        return text, False
+            return None
+        if choice.finish_reason != "stop":
+            log.warning("Groq answer cut off: %s", choice.finish_reason)
+            return None
+        return choice.message.content

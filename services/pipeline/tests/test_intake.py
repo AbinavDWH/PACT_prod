@@ -51,16 +51,25 @@ def sfn():
 def intake(tables, sfn):
     return Intake(
         requests=tables["RequestsTable"], matches=tables["MatchesTable"],
-        dedupe=tables["SmsDedupeTable"], stepfunctions=sfn, state_machine_arn="arn",
+        offers=tables["OffersTable"], dedupe=tables["SmsDedupeTable"], stepfunctions=sfn, state_machine_arn="arn",
         broadcaster=lambda run_id: EventBroadcaster(
             run_id, events_table=tables["AgentEventsTable"],
             connections_table=tables["WsConnectionsTable"], ws_client=NoSockets()))
 
 
 @pytest.fixture
-def match(tables):
+def match(tables, monkeypatch):
+    def fake_hash(phone, secret):
+        assert (phone, secret) == ("+15555550199", "test-secret")
+        return SENDER
+    monkeypatch.setattr(intake_fn, "read_secret", lambda env_name: "test-secret")
+    monkeypatch.setattr(intake_fn, "phone_hash", fake_hash)
+    tables["OffersTable"].put_item(Item={
+        "offer_id": "O1", "provider_id": "NGO01", "phone_e164": "+15555550199"})
+    tables["OffersTable"].put_item(Item={"offer_id": "O2", "provider_id": "NGO01"})
     tables["MatchesTable"].put_item(Item={
         "match_id": MATCH, "run_id": RUN, "uid": "7F3K", "provider_id": "NGO01",
+        "request_id": "REQ1",
         "status": "assigned", "created_at": "2026-12-22T09:00:00.000Z"})
 
 
@@ -192,6 +201,25 @@ def test_s_frame_updates_the_match_without_a_run(intake, tables, sfn, match):
     assert sfn.started == {} and rows(tables["RequestsTable"]) == []
 
 
+@pytest.mark.parametrize("code,sender,allowed", [
+    (3, SENDER, True), (3, OTHER, False), (5, OTHER, False),
+    (6, OTHER, True), (7, OTHER, True), (6, SENDER, False), (3, "ef" * 32, False)])
+def test_only_the_right_phone_may_update_a_status(intake, tables, match, code, sender, allowed):
+    tables["RequestsTable"].put_item(Item={"request_id": "REQ1", "sender_hash": OTHER})
+    result = intake.handle(sms(build_frame("S", "001", MATCH, code), sender))
+    assert result["status_code"] == (202 if allowed else 404)
+    if not allowed:
+        assert "ack_frame" not in result
+        assert rows(tables["MatchesTable"])[0]["status"] == "assigned"
+
+
+def test_provider_without_a_phone_on_file_cannot_update_by_sms(intake, tables):
+    tables["MatchesTable"].put_item(Item={
+        "match_id": MATCH, "run_id": RUN, "request_id": "REQ1", "provider_id": "NGO01",
+        "status": "assigned"})
+    assert intake.handle(sms(build_frame("S", "001", MATCH, 3)))["status_code"] == 404
+
+
 def test_late_s_frame_cannot_undo_a_newer_status(intake, tables, match):
     intake.handle(sms(build_frame("S", "005", MATCH, 3)))
     result = intake.handle(sms(build_frame("S", "004", MATCH, 2)))
@@ -247,7 +275,8 @@ def test_event_failure_does_not_stop_an_sos(intake, tables, sfn):
 def test_handler_reads_its_environment(tables, monkeypatch):
     for name, value in {
             "REQUESTS_TABLE": "RequestsTable", "MATCHES_TABLE": "MatchesTable",
-            "SMS_DEDUPE_TABLE": "SmsDedupeTable", "AGENT_EVENTS_TABLE": "AgentEventsTable",
+            "OFFERS_TABLE": "OffersTable", "SMS_DEDUPE_TABLE": "SmsDedupeTable",
+            "AGENT_EVENTS_TABLE": "AgentEventsTable",
             "WS_CONNECTIONS_TABLE": "WsConnectionsTable", "STATE_MACHINE_ARN": "arn",
             "WS_API_ENDPOINT": "https://example.invalid/staging"}.items():
         monkeypatch.setenv(name, value)

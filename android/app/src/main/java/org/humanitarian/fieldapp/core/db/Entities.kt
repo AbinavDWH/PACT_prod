@@ -79,6 +79,8 @@ data class OutboxItem(
     /** How many volunteers have been tried over SMS (0 = none yet). */
     @ColumnInfo(name = "sms_attempts") val smsAttempts: Int = 0,
     @ColumnInfo(name = "sms_gateway_id") val smsGatewayId: String? = null,
+    /** Comma-separated gateway_ids already tried for this item (v2). Failover never repeats one. */
+    @ColumnInfo(name = "sms_tried", defaultValue = "") val smsTried: String = "",
     /** Epoch millis after which a missing C| ACK triggers failover to the next volunteer. */
     @ColumnInfo(name = "ack_deadline_at") val ackDeadlineAt: Long? = null,
     @ColumnInfo(name = "last_error") val lastError: String? = null,

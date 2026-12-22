@@ -82,6 +82,7 @@ android {
             // JVM tests read the real contracts straight from shared/ (golden vector parity, INT-01).
             it.systemProperty("pact.sharedDir", sharedDir.asFile.absolutePath)
             it.systemProperty("pact.srcDir", file("src/main/java").absolutePath)
+            it.systemProperty("pact.schemaDir", file("schemas").absolutePath)
             it.inputs.dir(sharedDir)
         }
     }

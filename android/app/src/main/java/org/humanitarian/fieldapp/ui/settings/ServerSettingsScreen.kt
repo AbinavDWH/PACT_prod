@@ -19,17 +19,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import org.humanitarian.fieldapp.core.DeviceSettings
 import org.humanitarian.fieldapp.core.network.ServerConfig
 import org.humanitarian.fieldapp.core.network.ServerConfigStore
 
 /** Lets testers point the app at a staging stack without a rebuild (ABE-03 "configurable server URL"). */
 @Composable
-fun ServerSettingsScreen(store: ServerConfigStore, onDone: () -> Unit) {
+fun ServerSettingsScreen(store: ServerConfigStore, device: DeviceSettings, onDone: () -> Unit) {
     val current = store.get()
     var api by rememberSaveable { mutableStateOf(current.apiBaseUrl) }
     var ws by rememberSaveable { mutableStateOf(current.wsGatewayUrl) }
     var region by rememberSaveable { mutableStateOf(current.cognitoRegion) }
     var clientId by rememberSaveable { mutableStateOf(current.cognitoClientId) }
+    var ownPhone by rememberSaveable { mutableStateOf(device.ownPhoneE164.orEmpty()) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(
@@ -41,11 +43,20 @@ fun ServerSettingsScreen(store: ServerConfigStore, onDone: () -> Unit) {
         OutlinedTextField(ws, { ws = it }, label = { Text("Gateway WebSocket URL (wss://…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(region, { region = it }, label = { Text("Cognito region") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(clientId, { clientId = it }, label = { Text("Cognito app client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text("This phone", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(ownPhone, { ownPhone = it }, label = { Text("This phone's number, e.g. +919876543210 (optional)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text("Used only on this phone, so it never picks itself as an SMS relay.", style = MaterialTheme.typography.bodySmall)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             onClick = {
-                runCatching { ServerConfig.normalized(api, ws, region, clientId) }
-                    .onSuccess { store.set(it); onDone() }
+                runCatching {
+                    val cfg = ServerConfig.normalized(api, ws, region, clientId)
+                    val phone = DeviceSettings.normalizePhone(ownPhone)
+                    store.set(cfg)
+                    device.ownPhoneE164 = phone
+                }
+                    .onSuccess { onDone() }
                     .onFailure { error = it.message }
             },
             modifier = Modifier.fillMaxWidth(),

@@ -11,6 +11,7 @@ import org.humanitarian.fieldapp.core.network.PactApi
 import org.humanitarian.fieldapp.core.network.UpdateMatchStatusRequest
 import org.humanitarian.fieldapp.core.network.apiError
 import retrofit2.HttpException
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -34,7 +35,9 @@ class OutboxSender(
         val shouldRetry: Boolean get() = pending > 0 && !authRequired
     }
 
-    suspend fun drain(): DrainResult {
+    suspend fun drain(): DrainResult = OutboxLock.mutex.withLock { drainLocked() }
+
+    private suspend fun drainLocked(): DrainResult {
         var sent = 0
         var failed = 0
         var pending = 0
@@ -52,7 +55,7 @@ class OutboxSender(
         return DrainResult(sent, failed, pending, authRequired = false)
     }
 
-    /** One HTTPS attempt for [item]. Public so ABE-05's send chain can try HTTP first. */
+    /** One HTTPS attempt for [item]. Caller must hold [OutboxLock] (the field send chain does). */
     suspend fun send(item: OutboxItem): Outcome {
         val attempt = item.copy(httpAttempts = item.httpAttempts + 1, updatedAt = now())
         return try {

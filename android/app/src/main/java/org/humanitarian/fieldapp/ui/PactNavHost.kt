@@ -66,6 +66,6 @@ fun PactNavHost() {
         }
         composable(Routes.FIELD) { if (authState is AuthState.SignedIn) FieldHomeScreen() }
         composable(Routes.RELAY) { if (authState is AuthState.SignedIn) RelayHomeScreen() }
-        composable(Routes.SETTINGS) { ServerSettingsScreen(container.serverConfig, onDone = { nav.popBackStack() }) }
+        composable(Routes.SETTINGS) { ServerSettingsScreen(container.serverConfig, container.deviceSettings, onDone = { nav.popBackStack() }) }
     }
 }

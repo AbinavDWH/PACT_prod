@@ -71,8 +71,10 @@ class AppContainer(context: Context) {
      */
     @Volatile var relayAckSink: ((RelayForwarder.AckToSend) -> Unit)? = null
 
-    /** This phone's own number, so it is never chosen as its own relay. Set in ABE-05. */
-    fun ownPhoneE164(): String? = null
+    val deviceSettings: DeviceSettings by lazy { DeviceSettings(app) }
+
+    /** This phone's own number, so it is never chosen as its own relay. */
+    fun ownPhoneE164(): String? = deviceSettings.ownPhoneE164
 
     /** Sign out and forget per-user cached state. Queued SOS reports are kept and sent after the next sign-in. */
     suspend fun signOut() {

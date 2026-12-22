@@ -54,6 +54,18 @@ interface OutboxDao {
     @Query("SELECT * FROM field_outbox_queue WHERE uid = :uid AND seq = :seq ORDER BY created_at DESC LIMIT 1")
     suspend fun byUidSeq(uid: String, seq: Int): OutboxItem?
 
+    /** The status update for [matchId] numbered [seq]; its C| ACK carries both. */
+    @Query("SELECT * FROM field_outbox_queue WHERE kind = 'STATUS' AND match_id = :matchId AND seq = :seq ORDER BY created_at DESC LIMIT 1")
+    suspend fun statusByMatchSeq(matchId: String, seq: Int): OutboxItem?
+
+    /** Every status update still in the outbox; screens show the newest one per match. */
+    @Query("SELECT * FROM field_outbox_queue WHERE kind = 'STATUS' ORDER BY created_at ASC, id ASC")
+    fun observeStatuses(): Flow<List<OutboxItem>>
+
+    /** SOS outbox rows, to show "sending / sent / failed" next to each report. */
+    @Query("SELECT * FROM field_outbox_queue WHERE kind = 'NEED'")
+    fun observeNeeds(): Flow<List<OutboxItem>>
+
     @Query("SELECT COUNT(*) FROM field_outbox_queue WHERE status IN ('QUEUED', 'SMS_SENT')")
     fun observePendingCount(): Flow<Int>
 
@@ -75,6 +87,9 @@ interface ReportDao {
 
     @Query("SELECT * FROM submitted_reports WHERE uid = :uid AND seq = :seq ORDER BY created_at DESC LIMIT 1")
     suspend fun byUidSeq(uid: String, seq: Int): SubmittedReport?
+
+    @Query("SELECT * FROM submitted_reports WHERE request_id = :requestId LIMIT 1")
+    suspend fun byRequestId(requestId: String): SubmittedReport?
 
     @Query("SELECT * FROM submitted_reports ORDER BY created_at DESC")
     fun observeAll(): Flow<List<SubmittedReport>>
@@ -113,4 +128,19 @@ interface SyncMetaDao {
 
     @Query("DELETE FROM sync_meta WHERE `key` = :key")
     suspend fun remove(key: String)
+}
+
+@Dao
+interface MissionDao {
+    @Upsert
+    suspend fun upsert(mission: Mission)
+
+    @Query("SELECT * FROM missions WHERE match_id = :matchId")
+    suspend fun byId(matchId: String): Mission?
+
+    @Query("SELECT * FROM missions WHERE org_id = :orgId ORDER BY updated_at DESC")
+    fun observe(orgId: String): Flow<List<Mission>>
+
+    @Query("SELECT * FROM missions WHERE org_id = :orgId")
+    suspend fun all(orgId: String): List<Mission>
 }

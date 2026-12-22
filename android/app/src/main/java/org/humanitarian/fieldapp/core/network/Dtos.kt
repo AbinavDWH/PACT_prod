@@ -176,3 +176,38 @@ data class WsOutboundSmsPush(
     @SerialName("recipient_phone") val recipientPhone: String,
     @SerialName("expires_at") val expiresAt: String,
 )
+
+// GET /api/v1/matches (ABE-07): provider callers are scoped to their custom:org_id.
+
+@Serializable
+data class Allocation(
+    @SerialName("provider_id") val providerId: String,
+    val resource: String,
+    val quantity: Int,
+)
+
+@Serializable
+data class ProjectedMatch(
+    @SerialName("match_id") val matchId: String,
+    @SerialName("request_id") val requestId: String,
+    @SerialName("run_id") val runId: String? = null,
+    val uid: String,
+    @SerialName("provider_id") val providerId: String,
+    @SerialName("option_id") val optionId: String? = null,
+    val status: String,
+    @SerialName("status_code") val statusCode: String? = null,
+    @SerialName("status_seq") val statusSeq: Int? = null,
+    val allocations: List<Allocation>,
+    @SerialName("eta_min") val etaMin: Int,
+    val lat: Double,
+    val lon: Double,
+    @SerialName("geo_masked") val geoMasked: Boolean,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+@Serializable
+data class MatchListResponse(
+    val items: List<ProjectedMatch>,
+    @SerialName("next_cursor") val nextCursor: String? = null,
+)

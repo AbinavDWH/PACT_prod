@@ -94,6 +94,11 @@ class OutboxSender(
                     db.outbox().update(attempt.copy(lastError = msg, httpMaybeDelivered = true))
                     Outcome.RETRY
                 }
+                code == 409 && item.kind == OutboxKind.STATUS && item.httpMaybeDelivered -> {
+                    // Our earlier attempt was applied; replaying the same seq is now "stale".
+                    db.outbox().update(attempt.copy(status = OutboxStatus.SENT_HTTP, lastError = null))
+                    Outcome.SENT
+                }
                 else -> {
                     db.outbox().update(attempt.copy(status = OutboxStatus.FAILED, lastError = msg))
                     Outcome.FAILED

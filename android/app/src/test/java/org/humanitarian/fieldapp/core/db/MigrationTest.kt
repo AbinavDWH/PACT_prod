@@ -62,7 +62,22 @@ class MigrationTest {
             assertEquals(7, item.seq)
             assertEquals(OutboxStatus.QUEUED, item.status)
             assertEquals("", item.smsTried)
-            assertEquals(2, migrated.openHelper.readableDatabase.version)
+            assertEquals(3, migrated.openHelper.readableDatabase.version)
+            assertEquals(emptyList<Mission>(), migrated.missions().all("ORG1"))
+        } finally {
+            migrated.close()
+        }
+    }
+
+    @Test
+    fun v2ToV3AddsMissions() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val file = context.getDatabasePath("migrate2.db")
+        createFromSchema(file, 2)
+        val migrated = Room.databaseBuilder(context, PactDatabase::class.java, "migrate2.db").build()
+        try {
+            migrated.missions().upsert(Mission("M1", "ORG1", "W:2", 13.08, 80.27, 30, "assigned", null, "sms", 1))
+            assertEquals("W:2", migrated.missions().byId("M1")!!.items)
         } finally {
             migrated.close()
         }

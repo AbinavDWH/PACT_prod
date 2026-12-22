@@ -16,6 +16,7 @@ import org.humanitarian.fieldapp.core.network.ServerConfig
 import org.humanitarian.fieldapp.core.network.ServerConfigStore
 import org.humanitarian.fieldapp.core.network.TokenProvider
 import org.humanitarian.fieldapp.core.sync.GatewayDirectory
+import org.humanitarian.fieldapp.core.sync.MatchSync
 import org.humanitarian.fieldapp.core.sync.OutboxSender
 import org.humanitarian.fieldapp.core.sync.RelayForwarder
 import org.humanitarian.fieldapp.core.sync.SyncScheduler
@@ -63,6 +64,7 @@ class AppContainer(context: Context) {
     val gatewayDirectory: GatewayDirectory by lazy { GatewayDirectory(db, ::api) }
     val outboxSender: OutboxSender by lazy { OutboxSender(db, ::api) }
     val relayForwarder: RelayForwarder by lazy { RelayForwarder(db, ::api) }
+    val matchSync: MatchSync by lazy { MatchSync(db, ::api) }
     val scheduler: SyncScheduler by lazy { SyncScheduler(app) }
 
     /**

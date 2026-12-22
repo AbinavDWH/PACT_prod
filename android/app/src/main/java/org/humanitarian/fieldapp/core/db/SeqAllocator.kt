@@ -6,9 +6,13 @@ package org.humanitarian.fieldapp.core.db
  * A field user would need ~10k frames in a day to collide.
  */
 class SeqAllocator(private val db: PactDatabase) {
-    suspend fun next(uid: String): Int = db.transaction {
+    /**
+     * Next number for [uid]. [above] is the highest seq the server already holds for the
+     * target (a match's status_seq): S updates are applied only when their seq is higher.
+     */
+    suspend fun next(uid: String, above: Int = 0): Int = db.transaction {
         val key = "seq:$uid"
-        val last = db.syncMeta().get(key)?.toIntOrNull() ?: 0
+        val last = maxOf(db.syncMeta().get(key)?.toIntOrNull() ?: 0, above)
         val next = if (last >= MAX) 1 else last + 1
         db.syncMeta().put(SyncMeta(key, next.toString()))
         next

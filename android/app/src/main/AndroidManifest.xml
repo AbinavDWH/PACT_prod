@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- ABE-05: offline SOS fallback to volunteer relays. Requested in context (field screen), never at launch. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- ABE-07: C|/A| replies texted back by a volunteer. Requested together with SEND_SMS. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
 
     <!--
       ABE-06: one GPS fix for the SOS form, requested when the user taps "Use my location".
@@ -42,5 +44,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          ABE-07: inbound C| receipts / A| allocations. Only the system SMS broadcast can reach
+          it (BROADCAST_SMS); it never aborts the broadcast, so the normal SMS app still works.
+        -->
+        <receiver
+            android:name=".field.ack.FieldSmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

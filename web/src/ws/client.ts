@@ -32,11 +32,13 @@ export interface AgentWsClientOptions {
 
 interface EventListResponse {
   items: unknown[];
+  next_cursor?: string | null;
 }
 
 const DEFAULT_BASE_RECONNECT_MS = 1000;
 const DEFAULT_MAX_RECONNECT_MS = 30_000;
 const DEFAULT_PING_INTERVAL_MS = 240_000; // 4 minutes (within 15-min ws_connections TTL)
+const MAX_EVENTS_LIMIT = 200;
 
 export function eventKey(runId: string, seq: number): string {
   return `${runId}:${seq}`;
@@ -216,15 +218,18 @@ export class AgentWsClient {
       }
 
       if (!this.stopped) {
-        this.setStatus('connected');
+        const socketOpen = this.ws?.readyState === 1;
+        this.setStatus(socketOpen ? 'connected' : 'disconnected', null);
       }
     } catch (err) {
-      // Flush any buffered live events even if replay failed, and surface error
+      // Flush any buffered live events even if replay failed, and keep WS status 'connected' if socket is open
       for (const ev of this.pendingLiveBuffer.splice(0, this.pendingLiveBuffer.length)) {
         this.emitIfNew(ev);
       }
       if (!this.stopped) {
-        this.setStatus('error', err instanceof Error ? err.message : 'History replay failed');
+        const socketOpen = this.ws?.readyState === 1;
+        const msg = err instanceof Error ? err.message : 'History replay failed';
+        this.setStatus(socketOpen ? 'connected' : 'error', msg);
       }
     } finally {
       this.isReplaying = false;
@@ -236,30 +241,52 @@ export class AgentWsClient {
     token: string,
     params: { runId?: string; since: number },
   ): Promise<AgentEvent[]> {
-    const query = new URLSearchParams();
-    if (params.runId) {
-      query.set('run_id', params.runId);
-    }
-    query.set('since', String(params.since));
-    query.set('limit', '500');
+    const allEvents: AgentEvent[] = [];
+    let cursor: string | null = null;
+    const seenCursors = new Set<string>();
 
-    const url = `${this.options.apiBaseUrl}/api/v1/events?${query.toString()}`;
-    const resp = await fetchImpl(url, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-      },
-    });
+    do {
+      const query = new URLSearchParams();
+      if (params.runId) {
+        query.set('run_id', params.runId);
+      }
+      query.set('since', String(params.since));
+      query.set('limit', String(MAX_EVENTS_LIMIT));
+      if (cursor) {
+        query.set('cursor', cursor);
+      }
 
-    if (!resp.ok) {
-      throw new Error(`Event replay failed (${resp.status})`);
-    }
+      const url = `${this.options.apiBaseUrl}/api/v1/events?${query.toString()}`;
+      const resp = await fetchImpl(url, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+      });
 
-    const body = (await resp.json()) as EventListResponse;
-    if (!body || !Array.isArray(body.items)) {
-      return [];
-    }
-    return body.items.filter(isAgentEvent);
+      if (!resp.ok) {
+        throw new Error(`Event replay failed (${resp.status})`);
+      }
+
+      const body = (await resp.json()) as EventListResponse;
+      if (body && Array.isArray(body.items)) {
+        allEvents.push(...body.items.filter(isAgentEvent));
+      }
+
+      const nextCursor =
+        typeof body?.next_cursor === 'string' && body.next_cursor.length > 0
+          ? body.next_cursor
+          : null;
+      if (nextCursor && seenCursors.has(nextCursor)) {
+        break;
+      }
+      if (nextCursor) {
+        seenCursors.add(nextCursor);
+      }
+      cursor = nextCursor;
+    } while (cursor !== null && !this.stopped);
+
+    return allEvents;
   }
 
   private emitIfNew(ev: AgentEvent): void {

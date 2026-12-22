@@ -13,8 +13,7 @@ _REQUEST_FIELDS = ("request_id", "situation", "injury", "mobility", "urgency", "
 _LONG_NUMBER = re.compile(r"\+?\d(?:[\s().-]?\d){6,}")
 
 
-def _clean(text: str) -> str:
-    """Remove anything that looks like a phone number."""
+def remove_phone_numbers(text: str) -> str:
     return _LONG_NUMBER.sub("[removed]", text)
 
 
@@ -30,10 +29,10 @@ def redact(request: dict, triage: dict, options: list[dict], recommendation: dic
         "needs_assumed": triage["needs_assumed"],
         "priority": triage["priority"],
         "risk_score": triage["risk_score"],
-        "summary": _clean(triage["summary"]),
+        "summary": remove_phone_numbers(triage["summary"]),
         "options": [public_option(o) for o in options],
         "recommended_option_id": recommendation["recommended_option_id"],
-        "reasoning": _clean(recommendation["reasoning"]),
+        "reasoning": remove_phone_numbers(recommendation["reasoning"]),
     }
 
 

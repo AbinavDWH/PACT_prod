@@ -1,0 +1,2 @@
+# boto3 comes with the Lambda runtime.
+jsonschema>=4.23

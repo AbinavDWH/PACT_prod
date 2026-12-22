@@ -301,3 +301,48 @@ def test_match_status_update_monotonic_seq(monkeypatch: pytest.MonkeyPatch) -> N
     assert out["status_code"] == "2"
     assert out["previous_status"] == "assigned"
     assert out["seq"] == 2
+
+
+def test_new_match_omits_status_seq_and_accepts_first_update_seq_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    matches = FakeDynamoTable(
+        "match_id",
+        items=[
+            {
+                "match_id": "M_NEW",
+                "request_id": "REQ_1",
+                "uid": "VIC_1",
+                "provider_id": "NGO_A",
+                "allocations": [{"provider_id": "NGO_A", "resource": "W", "quantity": 6}],
+                "status": "assigned",
+                "status_code": "0",
+                # No status_seq yet (matches commit_fn.py)
+                "revealed": False,
+            }
+        ],
+    )
+    reqs = FakeDynamoTable(
+        "request_id",
+        items=[{"request_id": "REQ_1", "lat": Decimal("13.08"), "lon": Decimal("80.27")}],
+    )
+    monkeypatch.setattr(matches_api, "_get_matches_table", lambda: matches)
+    monkeypatch.setattr(matches_api, "_get_requests_table", lambda: reqs)
+
+    r_list = matches_api.handler(_ev(raw_path="/api/v1/matches", groups="[admin]"))
+    assert r_list["statusCode"] == 200
+    item = json.loads(r_list["body"])["items"][0]
+    assert "status_seq" not in item
+
+    r_first = matches_api.handler(
+        _ev(
+            raw_path="/api/v1/matches/M_NEW/status",
+            groups="[provider]",
+            org_id="NGO_A",
+            path={"id": "M_NEW"},
+            body={"seq": 1, "source": "sms", "status": "1"},
+        )
+    )
+    assert r_first["statusCode"] == 200
+    assert json.loads(r_first["body"])["seq"] == 1
+    assert json.loads(r_first["body"])["status"] == "dispatched"

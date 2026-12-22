@@ -197,6 +197,8 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
             )
         raise
 
+    # Failed status triggers OutboxWatchdogFn via the OutboundSmsTable DynamoDB Stream
+    # so failover is initiated from a single source of truth without double invocation.
     counter_attr = "outbound_count" if new_status in SUCCESS_STATUSES else "failed_count"
     _get_gateways_table().update_item(
         Key={"gateway_id": gateway_id},

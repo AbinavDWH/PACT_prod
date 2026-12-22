@@ -321,6 +321,8 @@ Resources:
     Properties:
       TableName: !Sub pact-v2-outbound-sms-${StageName}
       BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
       AttributeDefinitions:
         - AttributeName: outbox_id
           AttributeType: S
@@ -578,6 +580,10 @@ Outputs:
   OutboundSmsTableArn:
     Description: DynamoDB table ARN for outbound SMS queue
     Value: !GetAtt OutboundSmsTable.Arn
+
+  OutboundSmsTableStreamArn:
+    Description: DynamoDB Stream ARN for outbound SMS queue (triggers OutboxWatchdogFn)
+    Value: !GetAtt OutboundSmsTable.StreamArn
 
   WsConnectionsTableName:
     Description: DynamoDB table name for WebSocket connections

@@ -55,6 +55,8 @@ Parameters:
     Type: String
   OutboundSmsTableArn:
     Type: String
+  OutboundSmsTableStreamArn:
+    Type: String
 
   WsConnectionsTableName:
     Type: String
@@ -479,6 +481,12 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/pact-v2-outbox-failover-${StageName}
+      RetentionInDays: 7
+
+  OutboxWatchdogLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-outbox-watchdog-${StageName}
       RetentionInDays: 7
 
   RequestsApiLogGroup:
@@ -942,6 +950,84 @@ Resources:
               Resource:
                 - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/${StageName}/*"
 
+  OutboxSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub pact-v2-outbox-scheduler-${StageName}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeOutboxFailoverOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource: !GetAtt OutboxFailoverFn.Arn
+
+  OutboxWatchdogFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-outbox-watchdog-${StageName}
+      Handler: handlers/outbox_watchdog.handler
+      LoggingConfig:
+        LogGroup: !Ref OutboxWatchdogLogGroup
+      Environment:
+        Variables:
+          OUTBOX_FAILOVER_FN_ARN: !GetAtt OutboxFailoverFn.Arn
+          OUTBOX_SCHEDULER_ROLE_ARN: !GetAtt OutboxSchedulerRole.Arn
+      Policies:
+        - Statement:
+            - Sid: OutboxWatchdogStreamRead
+              Effect: Allow
+              Action:
+                - dynamodb:DescribeStream
+                - dynamodb:GetRecords
+                - dynamodb:GetShardIterator
+                - dynamodb:ListStreams
+              Resource:
+                - !Ref OutboundSmsTableStreamArn
+            - Sid: OutboxWatchdogInvokeFailover
+              Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource:
+                - !GetAtt OutboxFailoverFn.Arn
+            - Sid: OutboxWatchdogCreateOneShotSchedule
+              Effect: Allow
+              Action:
+                - scheduler:CreateSchedule
+              Resource:
+                - !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/pact-fo-*"
+            - Sid: OutboxWatchdogPassSchedulerRole
+              Effect: Allow
+              Action:
+                - iam:PassRole
+              Resource:
+                - !GetAtt OutboxSchedulerRole.Arn
+              Condition:
+                StringEquals:
+                  iam:PassedToService: scheduler.amazonaws.com
+
+  OutboxWatchdogStreamMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !Ref OutboundSmsTableStreamArn
+      FunctionName: !GetAtt OutboxWatchdogFn.Arn
+      StartingPosition: LATEST
+      BatchSize: 10
+      BisectBatchOnFunctionError: true
+      MaximumRetryAttempts: 2
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"eventName":["INSERT","MODIFY"],"dynamodb":{"NewImage":{"status":{"S":["pending_retry","failed","dispatched"]}}}}'
+
   RequestsApiFn:
     Type: AWS::Serverless::Function
     Properties:
@@ -1139,6 +1225,10 @@ Outputs:
     Description: WebSocket URL for /ws/agents (admin/dispatcher)
     Value: !Sub "wss://${AgentsWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
 
+  AgentsWsApiId:
+    Description: WebSocket API ID for AgentsWsApi
+    Value: !Ref AgentsWsApi
+
   AgentsWsManagementEndpoint:
     Description: ApiGatewayManagementApi endpoint for AgentsWsApi
     Value: !Sub "https://${AgentsWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
@@ -1146,6 +1236,10 @@ Outputs:
   GatewayWsUrl:
     Description: WebSocket URL for /ws/gateway (volunteer_gw)
     Value: !Sub "wss://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+
+  GatewayWsApiId:
+    Description: WebSocket API ID for GatewayWsApi
+    Value: !Ref GatewayWsApi
 
   GatewayWsManagementEndpoint:
     Description: ApiGatewayManagementApi endpoint for GatewayWsApi
@@ -1194,6 +1288,10 @@ Outputs:
   OutboxFailoverFnArn:
     Description: ARN of OutboxFailoverFn (on-demand failover, invoked on 410 Gone or 60s one-shot schedule)
     Value: !GetAtt OutboxFailoverFn.Arn
+
+  OutboxWatchdogFnArn:
+    Description: ARN of OutboxWatchdogFn
+    Value: !GetAtt OutboxWatchdogFn.Arn
 
   RequestsApiFnArn:
     Description: ARN of RequestsApiFn

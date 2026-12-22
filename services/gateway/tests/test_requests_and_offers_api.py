@@ -268,7 +268,24 @@ def test_offers_upsert_computes_bitfield_and_enforces_org_scope(
         == 400
     )
 
-    # Happy path creates offer with exact computed resource_bitfield
+    # Invalid provider_id (not CompactId) -> 400
+    assert (
+        offers_api.handler(
+            _auth_event(
+                method="POST",
+                groups="[admin]",
+                body={
+                    "provider_id": "ngo-lowercase!",
+                    "org_type": "ngo",
+                    "resources": [{"resource": "W", "quantity": 10}],
+                    "availability": "available",
+                },
+            )
+        )["statusCode"]
+        == 400
+    )
+
+    # Happy path creates offer with exact computed resource_bitfield + stores phone_e164
     r201 = offers_api.handler(
         _auth_event(
             method="POST",
@@ -277,6 +294,7 @@ def test_offers_upsert_computes_bitfield_and_enforces_org_scope(
             body={
                 "offer_id": "OFF_1",
                 "provider_id": "NGO_A",
+                "phone_e164": "+91 (98400)-12345",
                 "org_type": "ngo",
                 "inventory": {"F": 20, "W": 50, "D": 1},
                 "lat": 13.08,
@@ -291,6 +309,16 @@ def test_offers_upsert_computes_bitfield_and_enforces_org_scope(
     expected_bf = (1 << 0) | (1 << 1) | (1 << 10)
     assert created["resource_bitfield"] == expected_bf
     assert created["resource_bitfield_code"] == taxonomy.bitfield_to_base36(expected_bf)
+    assert "phone_e164" not in created
+    # Stored normalized in DynamoDB for commit_fn / intake_fn
+    assert offers_table.items["OFF_1"]["phone_e164"] == "+919840012345"
+
+    # GET /offers strictly strips phone_e164
+    r_get = offers_api.handler(_auth_event(method="GET", groups="[admin]"))
+    assert r_get["statusCode"] == 200
+    listed = json.loads(r_get["body"])["items"]
+    assert len(listed) == 1
+    assert "phone_e164" not in listed[0]
 
     # Update preserves original created_at (200 OK)
     orig_created = created["created_at"]

@@ -52,6 +52,7 @@ Resources:
         GatewaysTableArn: !GetAtt CoreStack.Outputs.GatewaysTableArn
         OutboundSmsTableName: !GetAtt CoreStack.Outputs.OutboundSmsTableName
         OutboundSmsTableArn: !GetAtt CoreStack.Outputs.OutboundSmsTableArn
+        OutboundSmsTableStreamArn: !GetAtt CoreStack.Outputs.OutboundSmsTableStreamArn
         WsConnectionsTableName: !GetAtt CoreStack.Outputs.WsConnectionsTableName
         WsConnectionsTableArn: !GetAtt CoreStack.Outputs.WsConnectionsTableArn
         AgentEventsTableName: !GetAtt CoreStack.Outputs.AgentEventsTableName

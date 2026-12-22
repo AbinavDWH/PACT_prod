@@ -117,7 +117,7 @@ describe('Auth role routing', () => {
     fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
 
     expect(await screen.findByText(/PACT v2 Provider Portal/i)).toBeInTheDocument();
-    expect(screen.getByText(/Mission Queue — NGO_TN_RED_CROSS/i)).toBeInTheDocument();
+    expect(screen.getByText(/Org: NGO_TN_RED_CROSS/i)).toBeInTheDocument();
   });
 
   it('routes non-admin/non-provider roles to No Portal Access', async () => {

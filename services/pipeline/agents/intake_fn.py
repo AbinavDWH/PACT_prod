@@ -11,6 +11,7 @@ here. Output is {"status_code", "status", "run_id", "request_id"?} or {"status_c
 "error", "field"?}. When "ack_frame" is present the caller should text it to the sender.
 """
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -20,12 +21,14 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import boto3
-from boto3.dynamodb.conditions import Attr
+from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
 from agents.event_broadcaster import EventBroadcaster
 from agents.ids import new_ulid
 from agents.online_need import normalize_need
+from agents.phones import sender_hash as phone_hash
+from agents.secrets_store import read_secret
 from codec import FrameError, build_c_frame, fan_out, parse_sms
 from codec.taxonomy import TAXONOMY
 
@@ -34,6 +37,7 @@ log = logging.getLogger(__name__)
 DEDUPE_TTL_SECONDS = 24 * 3600
 FLOOD_WINDOW_SECONDS = 60
 FLOOD_LIMIT = 6
+REQUESTER_STATUSES = ("self_resolved", "still_waiting")
 _ID = re.compile(r"[A-Z0-9_]{1,26}")
 _SENDER_HASH = re.compile(r"[a-f0-9]{16,64}")
 _STATUS_CODES = {s["key"]: s["code"] for s in TAXONOMY["statuses"]}
@@ -62,10 +66,11 @@ def _reject(status_code: int, error: str, field: str | None = None, **extra) -> 
 
 
 class Intake:
-    def __init__(self, *, requests, matches, dedupe, stepfunctions, state_machine_arn,
+    def __init__(self, *, requests, matches, offers, dedupe, stepfunctions, state_machine_arn,
                  broadcaster):
         self._requests = requests
         self._matches = matches
+        self._offers = offers
         self._dedupe = dedupe
         self._stepfunctions = stepfunctions
         self._state_machine_arn = state_machine_arn
@@ -77,6 +82,7 @@ class Intake:
         return cls(
             requests=dynamodb.Table(os.environ["REQUESTS_TABLE"]),
             matches=dynamodb.Table(os.environ["MATCHES_TABLE"]),
+            offers=dynamodb.Table(os.environ["OFFERS_TABLE"]),
             dedupe=dynamodb.Table(os.environ["SMS_DEDUPE_TABLE"]),
             stepfunctions=boto3.client("stepfunctions"),
             state_machine_arn=os.environ["STATE_MACHINE_ARN"],
@@ -220,6 +226,12 @@ class Intake:
     def _update_status(self, message: dict) -> dict:
         frame = message["request"]
         match_id, status, seq = frame["match_id"], frame["status"], int(frame["seq"])
+        match = self._matches.get_item(Key={"match_id": match_id}, ConsistentRead=True).get("Item")
+        if match is None:
+            return _reject(404, "MATCH_NOT_FOUND")
+        if not self._may_update(match, status, message["sender_hash"]):
+            log.warning("status update refused: wrong sender, match=%s", match_id)
+            return _reject(404, "MATCH_NOT_FOUND")  # a stranger learns nothing
         try:
             old = self._matches.update_item(
                 Key={"match_id": match_id},
@@ -236,9 +248,7 @@ class Intake:
             if not _condition_failed(err):
                 raise
             old = self._matches.get_item(
-                Key={"match_id": match_id}, ConsistentRead=True).get("Item")
-            if old is None:
-                return _reject(404, "MATCH_NOT_FOUND")
+                Key={"match_id": match_id}, ConsistentRead=True)["Item"]
             if (old["status_seq"], old["status"]) != (seq, status):
                 return _reject(409, "STALE_STATUS")
             # Same update again: an earlier attempt stopped after writing it.
@@ -248,6 +258,22 @@ class Intake:
         self._finish(message, old["run_id"])
         return {"status_code": 202, "status": "accepted", "run_id": old["run_id"],
                 **self._ack(message, "ACK", uid=old["provider_id"], match_id=match_id)}
+
+    def _may_update(self, match: dict, status: str, sender_hash: str) -> bool:
+        """The requester reports self_resolved or still_waiting; the provider all the rest.
+
+        A provider with no phone number on file cannot report by SMS.
+        """
+        if status in REQUESTER_STATUSES:
+            request = self._requests.get_item(Key={"request_id": match["request_id"]}).get("Item")
+            allowed = [(request or {}).get("sender_hash")]
+        else:
+            offers = self._offers.query(
+                IndexName="provider-id-index",
+                KeyConditionExpression=Key("provider_id").eq(match["provider_id"]))["Items"]
+            allowed = [phone_hash(o["phone_e164"], read_secret("HMAC_SECRET_PARAM_PATH"))
+                       for o in offers if o.get("phone_e164")]
+        return any(h is not None and hmac.compare_digest(h, sender_hash) for h in allowed)
 
     # Q, N and online needs: save the request and start the pipeline
 

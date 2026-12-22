@@ -3,14 +3,18 @@ package org.humanitarian.fieldapp
 import android.app.Application
 import android.content.Context
 import org.humanitarian.fieldapp.core.AppContainer
+import org.humanitarian.fieldapp.core.ContainerOwner
 
-class PactApplication : Application() {
-    lateinit var container: AppContainer
+class PactApplication : Application(), ContainerOwner {
+    override lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Network-constrained: nothing runs (or costs anything) until there is connectivity.
+        container.scheduler.schedulePeriodicGatewaySync()
+        container.scheduler.kickOutbox()
     }
 }
 

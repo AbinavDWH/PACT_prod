@@ -27,6 +27,10 @@ Parameters:
     Type: String
     Description: SSM Parameter Store path for the HMAC signing secret.
 
+  ReplyEncKeyParamPath:
+    Type: String
+    Description: SSM Parameter Store path for the AES-256-GCM encrypted reply routing key.
+
   RequestsTableName:
     Type: String
   RequestsTableArn:
@@ -86,6 +90,14 @@ Parameters:
     Type: String
     Default: ""
     Description: Optional Step Functions state machine ARN (populated in ABI-10).
+
+  IntakeFnArn:
+    Type: String
+    Default: ""
+    Description: Optional A0/A1 Intake Lambda ARN (populated in ABI-10).
+
+Conditions:
+  HasIntakeFnArn: !Not [!Equals [!Ref IntakeFnArn, ""]]
 
 Globals:
   Function:
@@ -199,7 +211,15 @@ Resources:
       ApiId: !Ref AgentsWsApi
       RouteKey: ping
       AuthorizationType: NONE
+      RouteResponseSelectionExpression: $default
       Target: !Sub "integrations/${AgentsWsPingIntegration}"
+
+  AgentsWsPingRouteResponse:
+    Type: AWS::ApiGatewayV2::RouteResponse
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      RouteId: !Ref AgentsWsPingRoute
+      RouteResponseKey: $default
 
   AgentsWsDefaultRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -207,6 +227,7 @@ Resources:
       ApiId: !Ref AgentsWsApi
       RouteKey: $default
       AuthorizationType: NONE
+      RouteResponseSelectionExpression: $default
       Target: !Sub "integrations/${AgentsWsPingIntegration}"
 
   AgentsWsDeployment:
@@ -215,6 +236,7 @@ Resources:
       - AgentsWsConnectRoute
       - AgentsWsDisconnectRoute
       - AgentsWsPingRoute
+      - AgentsWsPingRouteResponse
       - AgentsWsDefaultRoute
     Properties:
       ApiId: !Ref AgentsWsApi
@@ -311,7 +333,15 @@ Resources:
       ApiId: !Ref GatewayWsApi
       RouteKey: ping
       AuthorizationType: NONE
+      RouteResponseSelectionExpression: $default
       Target: !Sub "integrations/${GatewayWsPingIntegration}"
+
+  GatewayWsPingRouteResponse:
+    Type: AWS::ApiGatewayV2::RouteResponse
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      RouteId: !Ref GatewayWsPingRoute
+      RouteResponseKey: $default
 
   GatewayWsOutboxAckRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -319,6 +349,7 @@ Resources:
       ApiId: !Ref GatewayWsApi
       RouteKey: outbox_ack
       AuthorizationType: NONE
+      RouteResponseSelectionExpression: $default
       Target: !Sub "integrations/${GatewayWsOutboxAckIntegration}"
 
   GatewayWsDefaultRoute:
@@ -327,6 +358,7 @@ Resources:
       ApiId: !Ref GatewayWsApi
       RouteKey: $default
       AuthorizationType: NONE
+      RouteResponseSelectionExpression: $default
       Target: !Sub "integrations/${GatewayWsPingIntegration}"
 
   GatewayWsDeployment:
@@ -335,6 +367,7 @@ Resources:
       - GatewayWsConnectRoute
       - GatewayWsDisconnectRoute
       - GatewayWsPingRoute
+      - GatewayWsPingRouteResponse
       - GatewayWsOutboxAckRoute
       - GatewayWsDefaultRoute
     Properties:
@@ -434,6 +467,18 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/pact-v2-sms-inbound-${StageName}
+      RetentionInDays: 7
+
+  NeedsCreateLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-needs-create-${StageName}
+      RetentionInDays: 7
+
+  OutboxFailoverLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-outbox-failover-${StageName}
       RetentionInDays: 7
 
   ReadAdminApiLogGroup:
@@ -721,43 +766,50 @@ Resources:
       Environment:
         Variables:
           GATEWAY_WS_MANAGEMENT_ENDPOINT: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+          SMS_REPLY_ROUTES_TABLE: !Ref SmsReplyRoutesTableName
+          REPLY_ENC_KEY_PARAM_PATH: !Ref ReplyEncKeyParamPath
+          INTAKE_FN_ARN: !Ref IntakeFnArn
       Policies:
         - Statement:
-            - Sid: SmsInboundTablesCrud
+            - Sid: SmsInboundGatewayUpdate
               Effect: Allow
               Action:
-                - dynamodb:GetItem
-                - dynamodb:PutItem
                 - dynamodb:UpdateItem
-                - dynamodb:Query
               Resource:
                 - !Ref GatewaysTableArn
-                - !Sub "${GatewaysTableArn}/index/*"
-                - !Ref RequestsTableArn
-                - !Sub "${RequestsTableArn}/index/*"
-                - !Ref SmsDedupeTableArn
-                - !Ref OutboundSmsTableArn
-                - !Sub "${OutboundSmsTableArn}/index/*"
-                - !Ref WsConnectionsTableArn
-                - !Sub "${WsConnectionsTableArn}/index/*"
-            - Sid: ReadHmacSecret
+            - Sid: SmsInboundGatewayQueryByUid
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${GatewaysTableArn}/index/uid-index"
+            - Sid: SmsInboundReplyRoutePutOnly
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource:
+                - !Ref SmsReplyRoutesTableArn
+            - Sid: ReadHmacAndReplyEncKeys
               Effect: Allow
               Action:
                 - ssm:GetParameter
               Resource:
                 - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HmacSecretParamPath}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ReplyEncKeyParamPath}"
             - Sid: ManageGatewayWsConnections
               Effect: Allow
               Action:
                 - execute-api:ManageConnections
               Resource:
                 - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/${StageName}/*"
-            - Sid: StartPipelineExecution
-              Effect: Allow
-              Action:
-                - states:StartExecution
-              Resource:
-                - !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:pact-v2-pipeline-${StageName}"
+            - !If
+              - HasIntakeFnArn
+              - Sid: InvokeIntakeFn
+                Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource: !Ref IntakeFnArn
+              - !Ref "AWS::NoValue"
       Events:
         IngestInboundSms:
           Type: HttpApi
@@ -765,12 +817,106 @@ Resources:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/sms/inbound
             Method: POST
+
+  NeedsCreateFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-needs-create-${StageName}
+      Handler: handlers/needs_create.handler
+      LoggingConfig:
+        LogGroup: !Ref NeedsCreateLogGroup
+      Environment:
+        Variables:
+          INTAKE_FN_ARN: !Ref IntakeFnArn
+      Policies:
+        - Statement:
+            - Sid: ReadHmacSecretOnly
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HmacSecretParamPath}"
+            - !If
+              - HasIntakeFnArn
+              - Sid: InvokeIntakeFn
+                Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource: !Ref IntakeFnArn
+              - !Ref "AWS::NoValue"
+      Events:
         CreateNeed:
           Type: HttpApi
           Properties:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/needs
             Method: POST
+
+  OutboxFailoverFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-outbox-failover-${StageName}
+      Handler: handlers/outbox_failover.handler
+      LoggingConfig:
+        LogGroup: !Ref OutboxFailoverLogGroup
+      Environment:
+        Variables:
+          GATEWAY_WS_MANAGEMENT_ENDPOINT: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+          SMS_REPLY_ROUTES_TABLE: !Ref SmsReplyRoutesTableName
+          REPLY_ENC_KEY_PARAM_PATH: !Ref ReplyEncKeyParamPath
+          GATEWAY_STALE_SECONDS: "900"
+          MAX_OUTBOX_ATTEMPTS: "3"
+      Policies:
+        - Statement:
+            - Sid: OutboxFailoverOutboxReadWrite
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref OutboundSmsTableArn
+            - Sid: OutboxFailoverGatewaysQueryStatus
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${GatewaysTableArn}/index/gateway-status-index"
+            - Sid: OutboxFailoverGatewaysMarkOffline
+              Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref GatewaysTableArn
+            - Sid: OutboxFailoverOffersLookup
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Ref OffersTableArn
+            - Sid: OutboxFailoverOffersQueryProvider
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${OffersTableArn}/index/provider-id-index"
+            - Sid: OutboxFailoverReplyRouteGetOnly
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Ref SmsReplyRoutesTableArn
+            - Sid: ReadReplyEncKeyOnly
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ReplyEncKeyParamPath}"
+            - Sid: ManageGatewayWsConnections
+              Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource:
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/${StageName}/*"
 
   ReadAdminApiFn:
     Type: AWS::Serverless::Function
@@ -925,6 +1071,14 @@ Outputs:
   SmsInboundFnArn:
     Description: ARN of SmsInboundFn
     Value: !GetAtt SmsInboundFn.Arn
+
+  NeedsCreateFnArn:
+    Description: ARN of NeedsCreateFn
+    Value: !GetAtt NeedsCreateFn.Arn
+
+  OutboxFailoverFnArn:
+    Description: ARN of OutboxFailoverFn (on-demand failover, invoked on 410 Gone or 60s one-shot schedule)
+    Value: !GetAtt OutboxFailoverFn.Arn
 
   ReadAdminApiFnArn:
     Description: ARN of ReadAdminApiFn

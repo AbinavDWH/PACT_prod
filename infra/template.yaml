@@ -41,6 +41,7 @@ Resources:
         UserPoolId: !GetAtt CoreStack.Outputs.UserPoolId
         UserPoolClientId: !GetAtt CoreStack.Outputs.UserPoolClientId
         HmacSecretParamPath: !GetAtt CoreStack.Outputs.HmacSecretParamPath
+        ReplyEncKeyParamPath: !GetAtt CoreStack.Outputs.ReplyEncKeyParamPath
         RequestsTableName: !GetAtt CoreStack.Outputs.RequestsTableName
         RequestsTableArn: !GetAtt CoreStack.Outputs.RequestsTableArn
         OffersTableName: !GetAtt CoreStack.Outputs.OffersTableName

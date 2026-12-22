@@ -16,8 +16,19 @@ Parameters:
     Default: ""
     Description: Email address for AWS Budgets cost guardrail alerts (optional).
 
+  EnableCloudFront:
+    Type: String
+    Default: "true"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set to false to skip CloudFront distribution creation while account verification is pending.
+
 Conditions:
   IsStaging: !Equals [!Ref StageName, staging]
+  UseCloudFront: !Equals [!Ref EnableCloudFront, "true"]
+  UseCloudFrontAndStaging: !And [!Condition UseCloudFront, !Condition IsStaging]
+  UseCloudFrontProd: !And [!Condition UseCloudFront, !Not [!Condition IsStaging]]
 
 Resources:
   CoreStack:
@@ -27,6 +38,7 @@ Resources:
       Parameters:
         StageName: !Ref StageName
         AlertEmail: !Ref AlertEmail
+        EnableCloudFront: !Ref EnableCloudFront
 
   GatewayStack:
     Type: AWS::Serverless::Application
@@ -35,9 +47,15 @@ Resources:
       Parameters:
         StageName: !Ref StageName
         AllowedOrigins: !If
-          - IsStaging
+          - UseCloudFrontAndStaging
           - !Sub "https://${CoreStack.Outputs.WebDistributionDomain},http://localhost:5173"
-          - !Sub "https://${CoreStack.Outputs.WebDistributionDomain}"
+          - !If
+            - UseCloudFrontProd
+            - !Sub "https://${CoreStack.Outputs.WebDistributionDomain}"
+            - !If
+              - IsStaging
+              - "http://localhost:5173"
+              - ""
         UserPoolId: !GetAtt CoreStack.Outputs.UserPoolId
         UserPoolClientId: !GetAtt CoreStack.Outputs.UserPoolClientId
         HmacSecretParamPath: !GetAtt CoreStack.Outputs.HmacSecretParamPath

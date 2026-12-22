@@ -13,6 +13,7 @@ Parameters:
 
   AllowedOrigins:
     Type: String
+    Default: ""
     Description: Comma-delimited CORS origins (CloudFront origin; localhost:5173 only on staging).
 
   UserPoolId:
@@ -100,6 +101,7 @@ Parameters:
 
 Conditions:
   HasIntakeFnArn: !Not [!Equals [!Ref IntakeFnArn, ""]]
+  HasAllowedOrigins: !Not [!Equals [!Ref AllowedOrigins, ""]]
 
 Globals:
   Function:
@@ -135,20 +137,22 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: $default
-      CorsConfiguration:
-        AllowOrigins: !Split
-          - ","
-          - !Ref AllowedOrigins
-        AllowMethods:
-          - GET
-          - POST
-          - OPTIONS
-        AllowHeaders:
-          - Authorization
-          - Content-Type
-          - If-None-Match
-        ExposeHeaders:
-          - ETag
+      CorsConfiguration: !If
+        - HasAllowedOrigins
+        - AllowOrigins: !Split
+            - ","
+            - !Ref AllowedOrigins
+          AllowMethods:
+            - GET
+            - POST
+            - OPTIONS
+          AllowHeaders:
+            - Authorization
+            - Content-Type
+            - If-None-Match
+          ExposeHeaders:
+            - ETag
+        - !Ref "AWS::NoValue"
       Auth:
         DefaultAuthorizer: CognitoJwtAuthorizer
         Authorizers:

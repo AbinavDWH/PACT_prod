@@ -104,6 +104,7 @@ def pipeline(tables):
         "lat": Decimal("13.08271"), "lon": Decimal("80.27074"),
         "needs": [{"resource": "W", "quantity": 6}]})
     dynamodb = boto3.resource("dynamodb")
+    outside = {"groq": None}
 
     def events(run_id):
         return EventBroadcaster(run_id, events_table=tables["AgentEventsTable"],
@@ -112,13 +113,13 @@ def pipeline(tables):
         requests=tables["RequestsTable"], offers=tables["OffersTable"], broadcaster=events,
         http_client=lambda: httpx.AsyncClient(
             transport=httpx.MockTransport(lambda request: httpx.Response(503))),
-        groq_client=lambda: None)
+        groq_client=lambda: outside["groq"])
     gate = Gate(decisions=tables["PendingDecisionsTable"], broadcaster=events)
     committer = Committer(
         dynamodb=dynamodb, requests=tables["RequestsTable"], offers=tables["OffersTable"],
         matches=tables["MatchesTable"], outbox=tables["OutboundSmsTable"],
         gateways=tables["GatewaysTable"], reply_routes=tables["SmsReplyRoutesTable"],
-        broadcaster=events, gateway_ws=None, groq_client=lambda: None)
+        broadcaster=events, gateway_ws=None, groq_client=lambda: outside["groq"])
 
     def run_gate(event):
         return asyncio.run({
@@ -126,7 +127,8 @@ def pipeline(tables):
             "replan": lambda: gate.replan(event["state"]),
             "finish": lambda: gate.finish(event["state"], event["outcome"])}[event["step"]]())
 
-    def run(*decisions, depots=("A", "B", "C", "D", "E"), **replaced):
+    def run(*decisions, depots=("A", "B", "C", "D", "E"), groq=None, **replaced):
+        outside["groq"] = groq
         for i, name in enumerate(depots):
             tables["OffersTable"].put_item(Item={
                 "offer_id": f"OFF_{name}", "provider_id": name, "availability": "available",
@@ -213,6 +215,30 @@ def test_a_crash_is_reported(pipeline, tables, broken):
     assert ended == "Fail" and visited[-2:] == ["Report Failure", "Failed"]
     [done] = payloads(tables, "run.completed")
     assert done["outcome"] == "failed" and "secret" not in done["error"]
+
+
+class BrokenGroq:
+    """Every call fails, as when Groq is down or the daily limit is used up."""
+    def __init__(self):
+        self.calls = 0
+        self.chat = self.completions = self
+
+    async def create(self, **kwargs):
+        self.calls += 1
+        raise ConnectionError("Groq is down")
+
+    async def close(self):
+        pass
+
+
+def test_groq_outage_does_not_stop_a_run(pipeline, tables):
+    groq = BrokenGroq()
+    ended, data, _ = pipeline(APPROVE, groq=groq)
+    assert groq.calls > 0
+    assert ended == "Succeed" and data["commit"]["Payload"]["outcome"] == "committed"
+    done = {e["agent"]: e["payload"]["simulated"] for e in rows(tables["AgentEventsTable"])
+            if e["type"] == "agent.completed"}
+    assert done["A2"] and done["A4"] and done["A9"]
 
 
 def test_autopilot_timeout_is_never_retried():

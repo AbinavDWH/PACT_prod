@@ -1,0 +1,2558 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: PACT v2 Gateway API & WebSocket Contract
+  version: 2.0.0
+  description: |
+    Locked Phase 0 contract (C-04) for the PACT v2 HTTP API and WebSocket gateway
+    in `ap-south-1`. Aligned byte-for-byte with:
+    - `shared/taxonomy.json` (v2.0.0)
+    - `shared/events_schema.json` (v2.0.0)
+    - `infra/stacks/core.yaml` (Cognito User Pool RBAC groups, `custom:org_id`, DynamoDB keys)
+
+    **Privacy invariants**
+    - Victim phone numbers are hashed immediately at intake into salted `sender_hash`
+      and are never stored raw or returned by any read endpoint.
+    - Request and match read endpoints return 2-decimal rounded coordinates with
+      `geo_masked: true` until an authorized two-party reveal is logged via
+      `POST /api/v1/matches/{id}/reveal`.
+    - WebSocket events on `/ws/agents` never carry raw phone numbers, `sender_hash`,
+      raw SMS frames, Step Functions task tokens, or exact victim coordinates.
+  contact:
+    name: PACT v2 Platform Track (Abi)
+servers:
+  - url: https://{apiId}.execute-api.ap-south-1.amazonaws.com
+    description: API Gateway HTTP API (ap-south-1)
+    variables:
+      apiId:
+        default: staging-api-id
+tags:
+  - name: Needs
+    description: Online SOS / Q-frame intake
+  - name: Requests
+    description: Privacy-projected request queries
+  - name: Offers
+    description: Provider depot inventory offers
+  - name: Matches
+    description: Match listings, two-party location reveal, and delivery status updates
+  - name: Events
+    description: Agent event history replay (24 h TTL)
+  - name: Admin
+    description: A8 human-in-the-loop review gate and volunteer gateway moderation
+  - name: Gateways
+    description: Volunteer SMS gateway registration, status, discovery, and outbox ack
+  - name: SMS
+    description: Inbound SMS frame ingestion from active volunteer gateways
+security:
+  - bearerAuth: []
+
+paths:
+  /api/v1/needs:
+    post:
+      operationId: createNeed
+      tags: [Needs]
+      summary: Submit an online SOS request (Q-frame structured payload)
+      description: |
+        Accepts a structured Q-frame emergency payload with explicit resource quantities
+        and optional GPS coordinates. Triggers asynchronous intake and Step Functions
+        pipeline execution.
+      x-required-roles:
+        - field
+        - dispatcher
+        - admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateNeedRequest'
+      responses:
+        '202':
+          description: Need accepted for asynchronous pipeline processing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateNeedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/requests:
+    get:
+      operationId: listRequests
+      tags: [Requests]
+      summary: List privacy-projected emergency requests
+      description: |
+        Returns privacy-projected requests with no raw phone fields, `sender_hash`,
+        2-decimal masked `lat`/`lon`, and `geo_masked: true`.
+      x-required-roles:
+        - admin
+        - dispatcher
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter by canonical status key
+          schema:
+            $ref: '#/components/schemas/StatusKey'
+        - name: urgency
+          in: query
+          required: false
+          description: Filter by canonical urgency key
+          schema:
+            $ref: '#/components/schemas/UrgencyKey'
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of records to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque pagination cursor from a previous response
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+      responses:
+        '200':
+          description: Paginated list of privacy-projected requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/requests/by-org/{org}:
+    get:
+      operationId: listRequestsByOrg
+      tags: [Requests]
+      summary: List privacy-projected requests scoped to an organization
+      description: |
+        Returns org-scoped privacy-projected requests. Callers with role `provider`
+        are strictly restricted to `org == jwt["custom:org_id"]`; mismatches return `403`.
+      x-required-roles:
+        - admin
+        - dispatcher
+        - provider
+      x-scope-rule: "provider callers must satisfy path.org == cognito custom:org_id"
+      parameters:
+        - name: org
+          in: path
+          required: true
+          description: Organization / provider ID (`org_id`)
+          schema:
+            $ref: '#/components/schemas/CompactId'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/StatusKey'
+        - name: urgency
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/UrgencyKey'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+      responses:
+        '200':
+          description: Paginated list of org-scoped privacy-projected requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/offers:
+    get:
+      operationId: listOffers
+      tags: [Offers]
+      summary: List active depot and provider inventory offers
+      description: |
+        Lists active inventory offers. Callers with role `provider` are strictly
+        scoped to their own Cognito `custom:org_id`.
+      x-required-roles:
+        - admin
+        - dispatcher
+        - provider
+      x-scope-rule: "provider callers only receive offers matching cognito custom:org_id"
+      parameters:
+        - name: provider_id
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/CompactId'
+        - name: resource
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ResourceCode'
+        - name: availability
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AvailabilityKey'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+      responses:
+        '200':
+          description: List of inventory offers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+    post:
+      operationId: upsertOffer
+      tags: [Offers]
+      summary: Create or update a depot inventory offer
+      description: |
+        Creates or updates a provider depot offer with resource quantities. The server
+        auto-computes `resource_bitfield` (3-character base36/bitfield matching
+        `shared/taxonomy.json` resource bit assignments `0..11`). Provider callers may
+        only write offers matching their Cognito `custom:org_id`.
+      x-required-roles:
+        - provider
+        - admin
+      x-scope-rule: "provider callers must satisfy body.provider_id == cognito custom:org_id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertOfferRequest'
+      responses:
+        '200':
+          description: Existing offer updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offer'
+        '201':
+          description: New offer created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/matches:
+    get:
+      operationId: listMatches
+      tags: [Matches]
+      summary: List privacy-projected matches
+      description: |
+        Returns matches with `geo_masked: true` and 2-decimal rounded coordinates until
+        explicitly revealed via `POST /api/v1/matches/{id}/reveal`.
+        - `provider` callers are scoped to their Cognito `custom:org_id`.
+        - `field` callers are scoped to their own `uid`.
+      x-required-roles:
+        - admin
+        - dispatcher
+        - provider
+        - field
+      x-scope-rule: "provider scoped by custom:org_id; field scoped by uid"
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/StatusKey'
+        - name: provider_id
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/CompactId'
+        - name: uid
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/CompactId'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+      responses:
+        '200':
+          description: Paginated list of privacy-projected matches
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/matches/{id}/reveal:
+    post:
+      operationId: revealMatchLocation
+      tags: [Matches]
+      summary: Logged two-party reveal of exact victim coordinates for a match
+      description: |
+        Records an auditable reveal event and returns exact victim coordinates
+        (`geo_masked: false`). Raw phone numbers remain stripped. Callers with role
+        `provider` must be assigned to the requested match via `custom:org_id`.
+      x-required-roles:
+        - admin
+        - dispatcher
+        - provider
+      x-scope-rule: "provider callers must be assigned to match {id}"
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Match ID (`match_id`)
+          schema:
+            $ref: '#/components/schemas/CompactId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevealMatchRequest'
+      responses:
+        '200':
+          description: Match returned with exact coordinates and reveal audit metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevealedMatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/matches/{id}/status:
+    post:
+      operationId: updateMatchStatus
+      tags: [Matches]
+      summary: Update delivery status for a match
+      description: |
+        Transitions match delivery status using either a raw/parsed `S`-frame payload
+        or a canonical taxonomy status code (`"0"`–`"7"`) / key, enforced with a
+        monotonic sequence number (`seq`) to guard against out-of-order updates from
+        both the Provider Portal (`KEH-06`) and online Android clients.
+      x-required-roles:
+        - provider
+        - field
+        - dispatcher
+        - admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Match ID (`match_id`)
+          schema:
+            $ref: '#/components/schemas/CompactId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMatchStatusRequest'
+      responses:
+        '200':
+          description: Match status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateMatchStatusResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/events:
+    get:
+      operationId: listEvents
+      tags: [Events]
+      summary: Replay agent events from `agent_events` history
+      description: |
+        Replays stored pipeline events conforming to `shared/events_schema.json`
+        (v2.0.0). Because `seq` increases per `run_id` starting at 1, pass both
+        `run_id` and `since` for lossless WebSocket reconnect replay.
+      x-required-roles:
+        - admin
+        - dispatcher
+      parameters:
+        - name: run_id
+          in: query
+          required: false
+          description: Pipeline run identifier (`run_<26 base32/uppercase chars>`)
+          schema:
+            $ref: '#/components/schemas/RunId'
+        - name: since
+          in: query
+          required: false
+          description: Return events strictly after this sequence number (`seq > since`)
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of events to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        '200':
+          description: Ordered list of agent events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/admin/decisions/{id}/action:
+    post:
+      operationId: submitAdminDecisionAction
+      tags: [Admin]
+      summary: Submit an A8 Review Gate decision (`approve`, `override`, `reject`)
+      description: |
+        Records the admin action in `admin_actions` and resumes the paused Step Functions
+        task via `send_task_success` (`approve` / `override`) or `send_task_failure`
+        (`reject`, triggering A11 replan when attempts remain).
+      x-required-roles:
+        - admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Pending decision ID (`decision_id`)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminDecisionActionRequest'
+      responses:
+        '200':
+          description: Decision action recorded and workflow signaled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDecisionActionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/gateways/register:
+    post:
+      operationId: registerGateway
+      tags: [Gateways]
+      summary: Register a device as a volunteer SMS gateway
+      description: |
+        Registers the caller's device as a volunteer SMS host starting in
+        `gateway_status: "pending"`. `phone_e164` is stored strictly for gateway
+        routing and is never exposed in public discovery or agent events.
+      x-required-roles:
+        - volunteer_gw
+        - field
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterGatewayRequest'
+      responses:
+        '201':
+          description: Gateway registered in pending state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayRegistration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/gateways/me:
+    get:
+      operationId: getMyGateway
+      tags: [Gateways]
+      summary: Get the caller's volunteer gateway status and telemetry
+      x-required-roles:
+        - volunteer_gw
+        - field
+        - admin
+      responses:
+        '200':
+          description: Caller's gateway registration and live status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayRegistration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/gateways/active:
+    get:
+      operationId: listActiveGateways
+      tags: [Gateways]
+      summary: Discover top 5 active volunteer SMS gateways
+      description: |
+        Returns up to 5 active volunteer gateways ranked by region match, uptime,
+        and battery percentage. Supports conditional requests via `If-None-Match`
+        returning `304 Not Modified` when the directory `ETag` is unchanged.
+      x-required-roles:
+        - field
+        - volunteer_gw
+        - dispatcher
+        - admin
+      parameters:
+        - name: region
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/RegionKey'
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Entity tag returned from a previous response
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        '200':
+          description: Ranked list of up to 5 active volunteer gateways
+          headers:
+            ETag:
+              description: Entity tag representing the current active gateway directory version
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveGatewaysResponse'
+        '304':
+          description: Active gateway directory has not changed since the provided ETag
+          headers:
+            ETag:
+              description: Unchanged entity tag
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/admin/gateways/{id}/status:
+    post:
+      operationId: moderateGatewayStatus
+      tags: [Admin]
+      summary: Approve (`active`) or suspend (`suspended`) a volunteer gateway
+      x-required-roles:
+        - admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Gateway ID (`gateway_id`)
+          schema:
+            $ref: '#/components/schemas/CompactId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerateGatewayStatusRequest'
+      responses:
+        '200':
+          description: Gateway status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayRegistration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/sms/inbound:
+    post:
+      operationId: ingestInboundSms
+      tags: [SMS]
+      summary: Ingest a raw inbound SMS frame from an active volunteer gateway
+      description: |
+        Accepts raw inbound `Q|`, `S|`, `N|`, or `G|` frames forwarded by an approved
+        volunteer gateway (`gateway_status == "active"`). `sender_phone` is hashed
+        immediately into a salted `sender_hash` and is never persisted raw.
+      x-required-roles:
+        - volunteer_gw
+      x-gateway-status-required: active
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InboundSmsRequest'
+      responses:
+        '202':
+          description: Frame accepted or recognized as duplicate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InboundSmsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/gateways/me/outbox/{id}/ack:
+    post:
+      operationId: ackGatewayOutbox
+      tags: [Gateways]
+      summary: Acknowledge delivery outcome for a pushed outbound SMS frame
+      description: |
+        Called by an active volunteer gateway (`gateway_status == "active"`) after
+        attempting to transmit a pushed `C|` or `A|` SMS frame over cellular.
+      x-required-roles:
+        - volunteer_gw
+      x-gateway-status-required: active
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Outbound SMS item ID (`outbox_id`)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutboxAckRequest'
+      responses:
+        '200':
+          description: Outbox acknowledgment recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboxAckResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+x-websockets:
+  baseUrl: wss://{wsApiId}.execute-api.ap-south-1.amazonaws.com/{stage}
+  channels:
+    /ws/agents:
+      description: Live stream of PACT v2 agent pipeline events (A0–A11).
+      x-required-roles:
+        - admin
+        - dispatcher
+      connect:
+        routeKey: $connect
+        queryParameters:
+          token:
+            required: true
+            description: Cognito JWT passed via `token` query parameter
+            schema:
+              type: string
+              minLength: 1
+        sideEffects: Stores `connection_id` with role in `ws_connections` with a 15-minute TTL (`expires_at`).
+        responses:
+          '200':
+            description: WebSocket upgraded
+          '401':
+            description: Missing or invalid Cognito JWT
+          '403':
+            description: Caller lacks `admin` or `dispatcher` role
+      disconnect:
+        routeKey: $disconnect
+        sideEffects: Removes `connection_id` record from `ws_connections`.
+      clientToServer:
+        description: Client keep-alive message
+        oneOf:
+          - $ref: '#/components/schemas/WsAgentPingMessage'
+      serverToClient:
+        description: Canonical agent event envelopes matching all 12 event types in `shared/events_schema.json` (v2.0.0)
+        oneOf:
+          - $ref: '#/components/schemas/AgentEvent'
+    /ws/gateway:
+      description: Bidirectional control and outbound SMS dispatch channel for active volunteer SMS gateways.
+      x-required-roles:
+        - volunteer_gw
+      x-gateway-status-required: active
+      connect:
+        routeKey: $connect
+        queryParameters:
+          token:
+            required: true
+            description: Cognito JWT passed via `token` query parameter
+            schema:
+              type: string
+              minLength: 1
+        sideEffects: |
+          Verifies `volunteer_gw` role and `gateway_status == "active"`; marks the
+          gateway `online` in `gateways` and stores `connection_id` in `ws_connections`
+          with a 15-minute TTL (`expires_at`).
+        responses:
+          '200':
+            description: WebSocket upgraded
+          '401':
+            description: Missing or invalid Cognito JWT
+          '403':
+            description: Caller lacks `volunteer_gw` role or gateway is not `active`
+      disconnect:
+        routeKey: $disconnect
+        sideEffects: Marks gateway `offline` in `gateways` and removes `connection_id` from `ws_connections`.
+      clientToServer:
+        description: 5-minute keep-alive ping (refreshes 15-min TTL) or optional inline outbox acknowledgment
+        oneOf:
+          - $ref: '#/components/schemas/WsGatewayPingMessage'
+          - $ref: '#/components/schemas/WsGatewayOutboxAckMessage'
+      serverToClient:
+        description: Outbound SMS dispatch push (`C|` or `A|` frame)
+        oneOf:
+          - $ref: '#/components/schemas/WsOutboundSmsPush'
+      failoverPolicy:
+        goneStatus: 410
+        failoverSeconds: 60
+        description: |
+          If ApiGatewayManagementApi `post_to_connection` returns `410 Gone` (or no
+          `outbox_ack` arrives within 60 seconds), the server marks the stale connection
+          offline and reassigns the queued outbound SMS item to the next highest-ranked
+          online active gateway.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Cognito User Pool JWT (`pact-v2-users-${StageName}` in `ap-south-1`).
+        Authorization uses `cognito:groups` (`admin`, `dispatcher`, `provider`,
+        `field`, `volunteer_gw`) and tenant scoping via `custom:org_id`.
+
+  responses:
+    BadRequest:
+      description: Invalid request syntax, field value, or taxonomy code
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BadRequestError'
+    Unauthorized:
+      description: Missing, expired, or invalid Cognito JWT
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UnauthorizedError'
+    Forbidden:
+      description: Caller lacks required Cognito role, org scope, or active gateway status
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ForbiddenError'
+    NotFound:
+      description: Requested resource was not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NotFoundError'
+    Conflict:
+      description: State conflict (e.g., stale sequence number, duplicate action, or already resolved decision)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ConflictError'
+    TooManyRequests:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RateLimitError'
+
+  schemas:
+    # -------------------------------------------------------------------------
+    # Shared Primitive & Error Schemas
+    # -------------------------------------------------------------------------
+    CompactId:
+      type: string
+      pattern: '^[A-Z0-9_]{1,26}$'
+
+    RunId:
+      type: string
+      pattern: '^run_[0-9A-Z]{26}$'
+
+    EventSeq:
+      type: integer
+      minimum: 1
+      description: Increases within one `run_id`, starting at 1.
+
+    Timestamp:
+      type: string
+      pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$'
+      description: UTC, ISO 8601
+
+    Attempt:
+      type: integer
+      minimum: 1
+      maximum: 4
+      description: 1 is the first plan; each replan adds 1, with at most 3 replans.
+
+    PhoneE164:
+      type: string
+      pattern: '^\+[1-9]\d{7,14}$'
+      description: E.164 phone number (never stored raw for victims; gateway routing only for volunteer hosts).
+
+    SenderHash:
+      type: string
+      pattern: '^[a-f0-9]{16,64}$'
+      description: Salted cryptographic hash of victim phone number.
+
+    CognitoRole:
+      type: string
+      enum:
+        - admin
+        - dispatcher
+        - provider
+        - field
+        - volunteer_gw
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+
+    BadRequestError:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          properties:
+            code:
+              const: BAD_REQUEST
+
+    UnauthorizedError:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          properties:
+            code:
+              const: UNAUTHORIZED
+
+    ForbiddenError:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          properties:
+            code:
+              const: FORBIDDEN
+
+    NotFoundError:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          properties:
+            code:
+              const: NOT_FOUND
+
+    ConflictError:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          properties:
+            code:
+              const: CONFLICT
+
+    RateLimitError:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          properties:
+            code:
+              const: RATE_LIMITED
+
+    # -------------------------------------------------------------------------
+    # Taxonomy-Aligned Enums (byte-for-byte parity with shared/taxonomy.json v2.0.0)
+    # -------------------------------------------------------------------------
+    SituationCode:
+      type: string
+      enum: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B']
+
+    SituationKey:
+      type: string
+      enum:
+        - general
+        - flood
+        - earthquake
+        - building_collapse
+        - fire
+        - landslide
+        - cyclone
+        - medical_outbreak
+        - infrastructure_outage
+        - chemical_leak
+        - tsunami
+        - winter_storm
+
+    HeadcountCode:
+      type: string
+      enum: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A']
+
+    InjuryCode:
+      type: string
+      enum: ['0', '1', '2', '3', '4']
+
+    InjuryKey:
+      type: string
+      enum:
+        - none
+        - minor
+        - serious
+        - critical
+        - fatalities
+
+    MobilityCode:
+      type: string
+      enum: ['0', '1', '2', '3', '4', '5']
+
+    MobilityKey:
+      type: string
+      enum:
+        - mobile
+        - impeded
+        - trapped
+        - waterbound
+        - rooftop
+        - basement
+
+    UrgencyCode:
+      type: string
+      enum: ['L', 'M', 'H', 'C']
+
+    UrgencyKey:
+      type: string
+      enum:
+        - low
+        - medium
+        - high
+        - critical
+
+    ResourceCode:
+      type: string
+      enum: ['F', 'W', 'M', 'T', 'B', 'H', 'X', 'V', 'P', 'I', 'D', 'E']
+
+    VulnerabilityKey:
+      type: string
+      enum:
+        - infants
+        - elderly
+        - pregnant
+        - disabled
+        - chronic
+
+    StatusCode:
+      type: string
+      enum: ['0', '1', '2', '3', '4', '5', '6', '7']
+
+    StatusKey:
+      type: string
+      enum:
+        - assigned
+        - dispatched
+        - in_transit
+        - delivered
+        - blocked
+        - cancelled
+        - self_resolved
+        - still_waiting
+
+    LocationCode:
+      type: string
+      enum: ['RA', 'RB', 'RC', 'D1', 'D2', 'BA', 'BB', 'BC', 'B1', 'B2']
+
+    RegionKey:
+      type: string
+      enum:
+        - tamil_nadu
+        - bhopal
+
+    OrgTypeCode:
+      type: string
+      enum: ['N', 'G', 'C', 'V', 'M', 'P', 'I', 'R']
+
+    OrgTypeKey:
+      type: string
+      enum:
+        - ngo
+        - government
+        - csr
+        - volunteer
+        - military
+        - hospital
+        - international
+        - red_cross
+
+    AvailabilityCode:
+      type: string
+      enum: ['A', 'L', 'U']
+
+    AvailabilityKey:
+      type: string
+      enum:
+        - available
+        - limited
+        - unavailable
+
+    MarkerTypeCode:
+      type: string
+      enum: ['CR', 'ND', 'RS', 'DL', 'BL', 'SH', 'MD']
+
+    # -------------------------------------------------------------------------
+    # Shared Domain Value Objects
+    # -------------------------------------------------------------------------
+    AgentId:
+      type: string
+      enum: ['A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11']
+
+    OptionId:
+      type: string
+      enum:
+        - fastest
+        - max_coverage
+        - least_depleting
+
+    MaskedLocation:
+      type: object
+      additionalProperties: false
+      required: [lat, lon]
+      description: Rounded to 2 decimals before sending. Never the exact victim position.
+      properties:
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+
+    ExactLocation:
+      type: object
+      additionalProperties: false
+      required: [lat, lon]
+      properties:
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        accuracy_m:
+          type: ['number', 'null']
+          minimum: 0
+
+    Allocation:
+      type: object
+      additionalProperties: false
+      required: [provider_id, resource, quantity]
+      properties:
+        provider_id:
+          $ref: '#/components/schemas/CompactId'
+        resource:
+          $ref: '#/components/schemas/ResourceCode'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99999
+
+    SolverOption:
+      type: object
+      additionalProperties: false
+      required: [option_id, allocations, coverage_ratio, eta_min]
+      properties:
+        option_id:
+          $ref: '#/components/schemas/OptionId'
+        allocations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Allocation'
+        coverage_ratio:
+          type: number
+          minimum: 0
+          maximum: 1
+        eta_min:
+          type: integer
+          minimum: 0
+          maximum: 9999
+
+    ResourceQuantityItem:
+      type: object
+      additionalProperties: false
+      required: [resource, quantity]
+      properties:
+        resource:
+          $ref: '#/components/schemas/ResourceCode'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99999
+
+    # -------------------------------------------------------------------------
+    # Needs & Requests
+    # -------------------------------------------------------------------------
+    CreateNeedRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - uid
+        - situation
+        - headcount
+        - injury
+        - mobility
+        - urgency
+        - resources
+      properties:
+        uid:
+          $ref: '#/components/schemas/CompactId'
+        seq:
+          type: integer
+          minimum: 1
+          maximum: 9999
+        situation:
+          oneOf:
+            - $ref: '#/components/schemas/SituationCode'
+            - $ref: '#/components/schemas/SituationKey'
+        headcount:
+          $ref: '#/components/schemas/HeadcountCode'
+        headcount_estimate:
+          type: integer
+          minimum: 1
+          maximum: 10000
+        injury:
+          oneOf:
+            - $ref: '#/components/schemas/InjuryCode'
+            - $ref: '#/components/schemas/InjuryKey'
+        mobility:
+          oneOf:
+            - $ref: '#/components/schemas/MobilityCode'
+            - $ref: '#/components/schemas/MobilityKey'
+        urgency:
+          oneOf:
+            - $ref: '#/components/schemas/UrgencyCode'
+            - $ref: '#/components/schemas/UrgencyKey'
+        resources:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ResourceQuantityItem'
+        vulnerabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/VulnerabilityKey'
+          uniqueItems: true
+        location_code:
+          $ref: '#/components/schemas/LocationCode'
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        accuracy_m:
+          type: ['number', 'null']
+          minimum: 0
+        notes:
+          type: string
+          maxLength: 500
+
+    CreateNeedResponse:
+      type: object
+      additionalProperties: false
+      required: [run_id, request_id, status]
+      properties:
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        request_id:
+          $ref: '#/components/schemas/CompactId'
+        status:
+          type: string
+          enum: [accepted, duplicate]
+
+    ProjectedRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - uid
+        - sender_hash
+        - situation
+        - headcount_estimate
+        - injury
+        - mobility
+        - urgency
+        - needs
+        - lat
+        - lon
+        - geo_masked
+        - status
+        - created_at
+      properties:
+        request_id:
+          $ref: '#/components/schemas/CompactId'
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        uid:
+          $ref: '#/components/schemas/CompactId'
+        org_id:
+          $ref: '#/components/schemas/CompactId'
+        sender_hash:
+          $ref: '#/components/schemas/SenderHash'
+        transport:
+          type: string
+          enum: [http, sms]
+        situation:
+          $ref: '#/components/schemas/SituationKey'
+        headcount_estimate:
+          type: integer
+          minimum: 1
+        injury:
+          $ref: '#/components/schemas/InjuryKey'
+        mobility:
+          $ref: '#/components/schemas/MobilityKey'
+        urgency:
+          $ref: '#/components/schemas/UrgencyKey'
+        needs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResourceQuantityItem'
+        vulnerabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/VulnerabilityKey'
+          uniqueItems: true
+        location_code:
+          $ref: '#/components/schemas/LocationCode'
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+          description: Rounded to 2 decimals while `geo_masked` is true.
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+          description: Rounded to 2 decimals while `geo_masked` is true.
+        geo_masked:
+          const: true
+        status:
+          $ref: '#/components/schemas/StatusKey'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    RequestListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectedRequest'
+        next_cursor:
+          type: ['string', 'null']
+
+    # -------------------------------------------------------------------------
+    # Offers
+    # -------------------------------------------------------------------------
+    UpsertOfferRequest:
+      type: object
+      additionalProperties: false
+      required: [provider_id, org_type, resources, availability]
+      properties:
+        offer_id:
+          $ref: '#/components/schemas/CompactId'
+        provider_id:
+          $ref: '#/components/schemas/CompactId'
+        org_type:
+          oneOf:
+            - $ref: '#/components/schemas/OrgTypeCode'
+            - $ref: '#/components/schemas/OrgTypeKey'
+        resources:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ResourceQuantityItem'
+        capacity_bucket:
+          type: string
+          enum: ['0', '1', '2', '3', '4', '5', '6', '7', '8']
+        radius_km:
+          type: number
+          minimum: 1
+          maximum: 500
+        eta_hours:
+          type: number
+          minimum: 0.5
+          maximum: 48
+        availability:
+          oneOf:
+            - $ref: '#/components/schemas/AvailabilityCode'
+            - $ref: '#/components/schemas/AvailabilityKey'
+        location_code:
+          $ref: '#/components/schemas/LocationCode'
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+
+    Offer:
+      type: object
+      additionalProperties: false
+      required:
+        - offer_id
+        - provider_id
+        - org_type
+        - resources
+        - resource_bitfield
+        - availability
+        - updated_at
+      properties:
+        offer_id:
+          $ref: '#/components/schemas/CompactId'
+        provider_id:
+          $ref: '#/components/schemas/CompactId'
+        org_type:
+          $ref: '#/components/schemas/OrgTypeKey'
+        resources:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResourceQuantityItem'
+        resource_bitfield:
+          type: string
+          pattern: '^[0-9A-Z]{3}$'
+          description: Server-computed 3-character resource bitfield derived from `shared/taxonomy.json` resource bits 0–11.
+        capacity_bucket:
+          type: string
+          enum: ['0', '1', '2', '3', '4', '5', '6', '7', '8']
+        radius_km:
+          type: number
+          minimum: 1
+          maximum: 500
+        eta_hours:
+          type: number
+          minimum: 0.5
+          maximum: 48
+        availability:
+          $ref: '#/components/schemas/AvailabilityKey'
+        location_code:
+          $ref: '#/components/schemas/LocationCode'
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    OfferListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Offer'
+        next_cursor:
+          type: ['string', 'null']
+
+    # -------------------------------------------------------------------------
+    # Matches, Reveal & Status Transitions
+    # -------------------------------------------------------------------------
+    ProjectedMatch:
+      type: object
+      additionalProperties: false
+      required:
+        - match_id
+        - request_id
+        - uid
+        - provider_id
+        - status
+        - status_seq
+        - allocations
+        - eta_min
+        - lat
+        - lon
+        - geo_masked
+        - created_at
+        - updated_at
+      properties:
+        match_id:
+          $ref: '#/components/schemas/CompactId'
+        request_id:
+          $ref: '#/components/schemas/CompactId'
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        uid:
+          $ref: '#/components/schemas/CompactId'
+        provider_id:
+          $ref: '#/components/schemas/CompactId'
+        option_id:
+          $ref: '#/components/schemas/OptionId'
+        status:
+          $ref: '#/components/schemas/StatusKey'
+        status_code:
+          $ref: '#/components/schemas/StatusCode'
+        status_seq:
+          type: integer
+          minimum: 1
+        allocations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Allocation'
+        eta_min:
+          type: integer
+          minimum: 0
+          maximum: 9999
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+          description: Rounded to 2 decimals while `geo_masked` is true.
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+          description: Rounded to 2 decimals while `geo_masked` is true.
+        geo_masked:
+          type: boolean
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    MatchListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectedMatch'
+        next_cursor:
+          type: ['string', 'null']
+
+    RevealMatchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    RevealedMatchResponse:
+      allOf:
+        - $ref: '#/components/schemas/ProjectedMatch'
+        - type: object
+          required: [geo_masked, exact_location, revealed_at, revealed_by]
+          properties:
+            geo_masked:
+              const: false
+            exact_location:
+              $ref: '#/components/schemas/ExactLocation'
+            revealed_at:
+              $ref: '#/components/schemas/Timestamp'
+            revealed_by:
+              type: string
+              minLength: 1
+              maxLength: 128
+
+    UpdateMatchStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [seq, source]
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+          description: Monotonic status sequence number for replay/order protection.
+        source:
+          type: string
+          enum: [sms, web, app]
+        status:
+          oneOf:
+            - $ref: '#/components/schemas/StatusCode'
+            - $ref: '#/components/schemas/StatusKey'
+        s_frame:
+          type: string
+          pattern: '^S\|[0-9]{3,4}\|[A-Z0-9_]{1,26}\|[0-7]\|[0-9A-F]{4}$'
+          description: Optional raw S-frame payload (validated with CRC-16/CCITT-FALSE).
+        notes:
+          type: string
+          maxLength: 500
+      anyOf:
+        - required: [status]
+        - required: [s_frame]
+
+    UpdateMatchStatusResponse:
+      type: object
+      additionalProperties: false
+      required: [match_id, status, previous_status, status_code, seq, updated_at]
+      properties:
+        match_id:
+          $ref: '#/components/schemas/CompactId'
+        status:
+          $ref: '#/components/schemas/StatusKey'
+        previous_status:
+          $ref: '#/components/schemas/StatusKey'
+        status_code:
+          $ref: '#/components/schemas/StatusCode'
+        seq:
+          type: integer
+          minimum: 1
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    # -------------------------------------------------------------------------
+    # Admin A8 Decision Actions
+    # -------------------------------------------------------------------------
+    AdminDecisionActionRequest:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum:
+            - approve
+            - override
+            - reject
+        selected_option_id:
+          $ref: '#/components/schemas/OptionId'
+        pinned_provider_id:
+          $ref: '#/components/schemas/CompactId'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    AdminDecisionActionResponse:
+      type: object
+      additionalProperties: false
+      required: [action_id, decision_id, action, signal, created_at]
+      properties:
+        action_id:
+          $ref: '#/components/schemas/CompactId'
+        decision_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        action:
+          type: string
+          enum:
+            - approve
+            - override
+            - reject
+        signal:
+          type: string
+          enum:
+            - send_task_success
+            - send_task_failure
+        selected_option_id:
+          $ref: '#/components/schemas/OptionId'
+        pinned_provider_id:
+          $ref: '#/components/schemas/CompactId'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    # -------------------------------------------------------------------------
+    # Volunteer SMS Gateways & Outbox Ack
+    # -------------------------------------------------------------------------
+    GatewayStatus:
+      type: string
+      enum:
+        - pending
+        - active
+        - suspended
+
+    GatewayConnectionState:
+      type: string
+      enum:
+        - online
+        - offline
+
+    RegisterGatewayRequest:
+      type: object
+      additionalProperties: false
+      required: [region, phone_e164, device_label]
+      properties:
+        region:
+          $ref: '#/components/schemas/RegionKey'
+        phone_e164:
+          $ref: '#/components/schemas/PhoneE164'
+        device_label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        battery_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+
+    GatewayRegistration:
+      type: object
+      additionalProperties: false
+      required:
+        - gateway_id
+        - uid
+        - region
+        - device_label
+        - gateway_status
+        - connection_state
+        - battery_pct
+        - inbound_count
+        - outbound_count
+        - created_at
+      properties:
+        gateway_id:
+          $ref: '#/components/schemas/CompactId'
+        uid:
+          $ref: '#/components/schemas/CompactId'
+        region:
+          $ref: '#/components/schemas/RegionKey'
+        phone_e164:
+          $ref: '#/components/schemas/PhoneE164'
+          description: Returned only to the gateway owner and admins for routing diagnostics.
+        device_label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        gateway_status:
+          $ref: '#/components/schemas/GatewayStatus'
+        connection_state:
+          $ref: '#/components/schemas/GatewayConnectionState'
+        battery_pct:
+          type: ['integer', 'null']
+          minimum: 0
+          maximum: 100
+        inbound_count:
+          type: integer
+          minimum: 0
+        outbound_count:
+          type: integer
+          minimum: 0
+        last_ping_at:
+          anyOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        reason:
+          type: ['string', 'null']
+          maxLength: 500
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    ActiveGatewaySummary:
+      type: object
+      additionalProperties: false
+      required:
+        - gateway_id
+        - region
+        - phone_e164
+        - connection_state
+        - battery_pct
+        - uptime_score
+        - rank
+      properties:
+        gateway_id:
+          $ref: '#/components/schemas/CompactId'
+        region:
+          $ref: '#/components/schemas/RegionKey'
+        phone_e164:
+          $ref: '#/components/schemas/PhoneE164'
+        connection_state:
+          $ref: '#/components/schemas/GatewayConnectionState'
+        battery_pct:
+          type: ['integer', 'null']
+          minimum: 0
+          maximum: 100
+        uptime_score:
+          type: number
+          minimum: 0
+          maximum: 1
+        rank:
+          type: integer
+          minimum: 1
+          maximum: 5
+        last_ping_at:
+          anyOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+
+    ActiveGatewaysResponse:
+      type: object
+      additionalProperties: false
+      required: [gateways, generated_at]
+      properties:
+        gateways:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/ActiveGatewaySummary'
+        generated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    ModerateGatewayStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [gateway_status]
+      properties:
+        gateway_status:
+          type: string
+          enum:
+            - active
+            - suspended
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    # -------------------------------------------------------------------------
+    # Inbound SMS & Outbox Ack
+    # -------------------------------------------------------------------------
+    InboundSmsRequest:
+      type: object
+      additionalProperties: false
+      required: [frame, sender_phone, received_at, gateway_id]
+      properties:
+        frame:
+          type: string
+          pattern: '^[QSNG]\|.+\|[0-9A-F]{4}$'
+          maxLength: 160
+          description: Raw inbound GSM-7 SMS frame (`Q|`, `S|`, `N|`, or `G|`) with 4-hex-char CRC-16/CCITT-FALSE.
+        sender_phone:
+          $ref: '#/components/schemas/PhoneE164'
+          description: Immediately hashed into salted `sender_hash` and discarded; never stored raw.
+        received_at:
+          $ref: '#/components/schemas/Timestamp'
+        gateway_id:
+          $ref: '#/components/schemas/CompactId'
+
+    InboundSmsResponse:
+      type: object
+      additionalProperties: false
+      required: [run_id, status]
+      properties:
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        status:
+          type: string
+          enum:
+            - accepted
+            - duplicate
+
+    OutboxAckRequest:
+      type: object
+      additionalProperties: false
+      required: [status, sent_at]
+      properties:
+        status:
+          type: string
+          enum:
+            - sent
+            - failed
+        error_code:
+          type: ['string', 'null']
+          maxLength: 64
+        sent_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    OutboxAckResponse:
+      type: object
+      additionalProperties: false
+      required: [outbox_id, status, acknowledged_at]
+      properties:
+        outbox_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        status:
+          type: string
+          enum:
+            - sent
+            - failed
+        acknowledged_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    # -------------------------------------------------------------------------
+    # WebSocket Control & Push Messages
+    # -------------------------------------------------------------------------
+    WsAgentPingMessage:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action:
+          const: ping
+
+    WsGatewayPingMessage:
+      type: object
+      additionalProperties: false
+      required: [action, battery_pct, inbound_count, outbound_count]
+      properties:
+        action:
+          const: ping
+        battery_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        inbound_count:
+          type: integer
+          minimum: 0
+        outbound_count:
+          type: integer
+          minimum: 0
+
+    WsGatewayOutboxAckMessage:
+      type: object
+      additionalProperties: false
+      required: [action, outbox_id, status]
+      properties:
+        action:
+          const: outbox_ack
+        outbox_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        status:
+          type: string
+          enum:
+            - sent
+            - failed
+        error_code:
+          type: ['string', 'null']
+          maxLength: 64
+
+    WsOutboundSmsPush:
+      type: object
+      additionalProperties: false
+      required: [type, outbox_id, frame, frame_type, recipient_phone, expires_at]
+      properties:
+        type:
+          const: outbound_sms
+        outbox_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        frame:
+          type: string
+          pattern: '^[CA]\|.+\|[0-9A-F]{4}$'
+          maxLength: 160
+        frame_type:
+          type: string
+          enum: ['C', 'A']
+        recipient_phone:
+          $ref: '#/components/schemas/PhoneE164'
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    # -------------------------------------------------------------------------
+    # Agent Events (byte-for-byte parity with shared/events_schema.json v2.0.0)
+    # -------------------------------------------------------------------------
+    EventListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentEvent'
+
+    AgentEvent:
+      description: Every event stored in `agent_events` and pushed on `/ws/agents`.
+      oneOf:
+        - $ref: '#/components/schemas/EventRunStarted'
+        - $ref: '#/components/schemas/EventAgentEntered'
+        - $ref: '#/components/schemas/EventAgentCompleted'
+        - $ref: '#/components/schemas/EventAgentToken'
+        - $ref: '#/components/schemas/EventDebateTurn'
+        - $ref: '#/components/schemas/EventOptionsProposed'
+        - $ref: '#/components/schemas/EventAwaitingAdmin'
+        - $ref: '#/components/schemas/EventReplanTriggered'
+        - $ref: '#/components/schemas/EventDecisionCommitted'
+        - $ref: '#/components/schemas/EventNotifySent'
+        - $ref: '#/components/schemas/EventMatchStatusUpdated'
+        - $ref: '#/components/schemas/EventRunCompleted'
+
+    EventRunStarted:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A0']
+        type:
+          const: run.started
+        payload:
+          type: object
+          additionalProperties: false
+          required:
+            - uid
+            - transport
+            - situation
+            - urgency
+            - headcount_estimate
+            - needs
+            - location
+          properties:
+            uid:
+              $ref: '#/components/schemas/CompactId'
+            transport:
+              type: string
+              enum: [http, sms]
+            situation:
+              $ref: '#/components/schemas/SituationKey'
+            urgency:
+              $ref: '#/components/schemas/UrgencyKey'
+            headcount_estimate:
+              type: integer
+              minimum: 1
+            needs:
+              type: array
+              items:
+                $ref: '#/components/schemas/ResourceCode'
+              uniqueItems: true
+            location:
+              $ref: '#/components/schemas/MaskedLocation'
+
+    EventAgentEntered:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          $ref: '#/components/schemas/AgentId'
+        type:
+          const: agent.entered
+        payload:
+          type: object
+          additionalProperties: false
+          required: [attempt]
+          properties:
+            attempt:
+              $ref: '#/components/schemas/Attempt'
+
+    EventAgentCompleted:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          $ref: '#/components/schemas/AgentId'
+        type:
+          const: agent.completed
+        payload:
+          type: object
+          additionalProperties: false
+          required: [attempt, summary, simulated]
+          properties:
+            attempt:
+              $ref: '#/components/schemas/Attempt'
+            summary:
+              type: string
+              minLength: 1
+              maxLength: 500
+            simulated:
+              type: boolean
+
+    EventAgentToken:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A2', 'A4', 'A6', 'A9']
+        type:
+          const: agent.token
+        payload:
+          type: object
+          additionalProperties: false
+          required: [stream_id, text]
+          properties:
+            stream_id:
+              type: string
+              minLength: 1
+              maxLength: 64
+            text:
+              type: string
+              minLength: 1
+              maxLength: 2000
+
+    EventDebateTurn:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A4']
+        type:
+          const: debate.turn
+        payload:
+          type: object
+          additionalProperties: false
+          required: [attempt, round, provider_id, text]
+          properties:
+            attempt:
+              $ref: '#/components/schemas/Attempt'
+            round:
+              type: integer
+              minimum: 1
+              maximum: 2
+            provider_id:
+              $ref: '#/components/schemas/CompactId'
+            text:
+              type: string
+              minLength: 1
+              maxLength: 2000
+
+    EventOptionsProposed:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A5']
+        type:
+          const: options.proposed
+        payload:
+          type: object
+          additionalProperties: false
+          required: [attempt, options]
+          properties:
+            attempt:
+              $ref: '#/components/schemas/Attempt'
+            options:
+              type: array
+              minItems: 1
+              maxItems: 3
+              items:
+                $ref: '#/components/schemas/SolverOption'
+
+    EventAwaitingAdmin:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A8']
+        type:
+          const: awaiting_admin
+        payload:
+          type: object
+          additionalProperties: false
+          required:
+            - decision_id
+            - attempt
+            - recommended_option_id
+            - reasoning
+            - autopilot
+            - expires_at
+          properties:
+            decision_id:
+              type: string
+              minLength: 1
+              maxLength: 64
+            attempt:
+              $ref: '#/components/schemas/Attempt'
+            recommended_option_id:
+              $ref: '#/components/schemas/OptionId'
+            reasoning:
+              type: string
+              minLength: 1
+              maxLength: 2000
+            autopilot:
+              type: boolean
+            expires_at:
+              anyOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+
+    EventReplanTriggered:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A11']
+        type:
+          const: replan.triggered
+        payload:
+          type: object
+          additionalProperties: false
+          required: [decision_id, attempt, excluded_provider_ids, reason]
+          properties:
+            decision_id:
+              type: string
+              minLength: 1
+              maxLength: 64
+            attempt:
+              $ref: '#/components/schemas/Attempt'
+            excluded_provider_ids:
+              type: array
+              items:
+                $ref: '#/components/schemas/CompactId'
+              uniqueItems: true
+            reason:
+              type: string
+              minLength: 1
+              maxLength: 500
+
+    EventDecisionCommitted:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A10']
+        type:
+          const: decision.committed
+        payload:
+          type: object
+          additionalProperties: false
+          required:
+            - match_id
+            - uid
+            - option_id
+            - decided_by
+            - allocations
+            - eta_min
+            - bulletin
+          properties:
+            match_id:
+              $ref: '#/components/schemas/CompactId'
+            uid:
+              $ref: '#/components/schemas/CompactId'
+            option_id:
+              $ref: '#/components/schemas/OptionId'
+            decided_by:
+              type: string
+              enum: [admin, autopilot]
+            allocations:
+              type: array
+              minItems: 1
+              items:
+                $ref: '#/components/schemas/Allocation'
+            eta_min:
+              type: integer
+              minimum: 0
+              maximum: 9999
+            bulletin:
+              type: string
+              minLength: 1
+              maxLength: 2000
+
+    EventNotifySent:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A1', 'A10']
+        type:
+          const: notify.sent
+        payload:
+          type: object
+          additionalProperties: false
+          required: [outbox_id, frame_type, match_id, recipient_id, delivery]
+          properties:
+            outbox_id:
+              type: string
+              minLength: 1
+              maxLength: 64
+            frame_type:
+              type: string
+              enum: ['C', 'A']
+            match_id:
+              anyOf:
+                - $ref: '#/components/schemas/CompactId'
+                - type: 'null'
+            recipient_id:
+              $ref: '#/components/schemas/CompactId'
+            delivery:
+              type: string
+              enum: [queued, pushed]
+
+    EventMatchStatusUpdated:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          type: string
+          enum: ['A0']
+        type:
+          const: match.status_updated
+        payload:
+          type: object
+          additionalProperties: false
+          required: [match_id, status, previous_status, source]
+          properties:
+            match_id:
+              $ref: '#/components/schemas/CompactId'
+            status:
+              $ref: '#/components/schemas/StatusKey'
+            previous_status:
+              $ref: '#/components/schemas/StatusKey'
+            source:
+              type: string
+              enum: [sms, web, app]
+
+    EventRunCompleted:
+      type: object
+      additionalProperties: false
+      required: [v, run_id, seq, created_at, agent, type, payload]
+      properties:
+        v:
+          const: 2
+        run_id:
+          $ref: '#/components/schemas/RunId'
+        seq:
+          $ref: '#/components/schemas/EventSeq'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        agent:
+          $ref: '#/components/schemas/AgentId'
+        type:
+          const: run.completed
+        payload:
+          type: object
+          additionalProperties: false
+          required: [outcome, match_id, error]
+          properties:
+            outcome:
+              type: string
+              enum: [committed, rejected, no_match, failed]
+            match_id:
+              anyOf:
+                - $ref: '#/components/schemas/CompactId'
+                - type: 'null'
+            error:
+              anyOf:
+                - type: string
+                  minLength: 1
+                  maxLength: 500
+                - type: 'null'

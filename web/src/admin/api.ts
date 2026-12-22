@@ -1,3 +1,4 @@
+import type { GatewayRow } from '../provider/types';
 import type {
   AdminDecisionActionRequest,
   AdminDecisionActionResponse,
@@ -93,4 +94,33 @@ export async function submitAdminDecisionAction(
     throw await parseError(resp);
   }
   return (await resp.json()) as AdminDecisionActionResponse;
+}
+
+export async function moderateGatewayStatus(
+  apiBaseUrl: string,
+  token: string,
+  gatewayId: string,
+  gatewayStatus: 'active' | 'suspended',
+  reason?: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<GatewayRow> {
+  const resp = await fetchFn(
+    `${apiBaseUrl}/api/v1/admin/gateways/${encodeURIComponent(gatewayId)}/status`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        gateway_status: gatewayStatus,
+        ...(reason ? { reason } : {}),
+      }),
+    },
+  );
+  if (!resp.ok) {
+    throw await parseError(resp);
+  }
+  return (await resp.json()) as GatewayRow;
 }

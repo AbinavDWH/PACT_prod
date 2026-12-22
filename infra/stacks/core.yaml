@@ -190,6 +190,264 @@ Resources:
                 AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}
 
   # ---------------------------------------------------------------------------
+  # DynamoDB Tables (100% On-Demand / PAY_PER_REQUEST)
+  # ---------------------------------------------------------------------------
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-requests-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: request_id
+          AttributeType: S
+        - AttributeName: uid
+          AttributeType: S
+        - AttributeName: org_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: request_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: uid-index
+          KeySchema:
+            - AttributeName: uid
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: org-id-index
+          KeySchema:
+            - AttributeName: org_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  OffersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-offers-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: offer_id
+          AttributeType: S
+        - AttributeName: provider_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: offer_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: provider-id-index
+          KeySchema:
+            - AttributeName: provider_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  MatchesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-matches-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: match_id
+          AttributeType: S
+        - AttributeName: provider_id
+          AttributeType: S
+        - AttributeName: uid
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: match_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: provider-id-index
+          KeySchema:
+            - AttributeName: provider_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: uid-index
+          KeySchema:
+            - AttributeName: uid
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  GatewaysTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-gateways-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: gateway_id
+          AttributeType: S
+        - AttributeName: gateway_status
+          AttributeType: S
+        - AttributeName: last_ping_at
+          AttributeType: S
+        - AttributeName: uid
+          AttributeType: S
+      KeySchema:
+        - AttributeName: gateway_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: gateway-status-index
+          KeySchema:
+            - AttributeName: gateway_status
+              KeyType: HASH
+            - AttributeName: last_ping_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: uid-index
+          KeySchema:
+            - AttributeName: uid
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  OutboundSmsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-outbound-sms-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: outbox_id
+          AttributeType: S
+        - AttributeName: gateway_id
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+      KeySchema:
+        - AttributeName: outbox_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: gateway-id-index
+          KeySchema:
+            - AttributeName: gateway_id
+              KeyType: HASH
+            - AttributeName: status
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  WsConnectionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-ws-connections-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: connection_id
+          AttributeType: S
+        - AttributeName: gateway_id
+          AttributeType: S
+        - AttributeName: role
+          AttributeType: S
+      KeySchema:
+        - AttributeName: connection_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: gateway-id-index
+          KeySchema:
+            - AttributeName: gateway_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: role-index
+          KeySchema:
+            - AttributeName: role
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  AgentEventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-agent-events-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: run_id
+          AttributeType: S
+        - AttributeName: seq
+          AttributeType: N
+      KeySchema:
+        - AttributeName: run_id
+          KeyType: HASH
+        - AttributeName: seq
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  PendingDecisionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-pending-decisions-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: decision_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: decision_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  SmsDedupeTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-sms-dedupe-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: dedupe_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: dedupe_key
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  AdminActionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub pact-v2-admin-actions-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: action_id
+          AttributeType: S
+        - AttributeName: decision_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: action_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: decision-id-index
+          KeySchema:
+            - AttributeName: decision_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # ---------------------------------------------------------------------------
   # Cost Guardrails ($10 USD/month budget with email notifications)
   # ---------------------------------------------------------------------------
   MonthlyCostBudget:
@@ -261,3 +519,83 @@ Outputs:
   HmacSecretParamPath:
     Description: SSM Parameter Store path for the HMAC signing secret
     Value: !Sub /pact-v2/${StageName}/HMAC_SECRET
+
+  RequestsTableName:
+    Description: DynamoDB table name for requests
+    Value: !Ref RequestsTable
+
+  RequestsTableArn:
+    Description: DynamoDB table ARN for requests
+    Value: !GetAtt RequestsTable.Arn
+
+  OffersTableName:
+    Description: DynamoDB table name for offers
+    Value: !Ref OffersTable
+
+  OffersTableArn:
+    Description: DynamoDB table ARN for offers
+    Value: !GetAtt OffersTable.Arn
+
+  MatchesTableName:
+    Description: DynamoDB table name for matches
+    Value: !Ref MatchesTable
+
+  MatchesTableArn:
+    Description: DynamoDB table ARN for matches
+    Value: !GetAtt MatchesTable.Arn
+
+  GatewaysTableName:
+    Description: DynamoDB table name for gateways
+    Value: !Ref GatewaysTable
+
+  GatewaysTableArn:
+    Description: DynamoDB table ARN for gateways
+    Value: !GetAtt GatewaysTable.Arn
+
+  OutboundSmsTableName:
+    Description: DynamoDB table name for outbound SMS queue
+    Value: !Ref OutboundSmsTable
+
+  OutboundSmsTableArn:
+    Description: DynamoDB table ARN for outbound SMS queue
+    Value: !GetAtt OutboundSmsTable.Arn
+
+  WsConnectionsTableName:
+    Description: DynamoDB table name for WebSocket connections
+    Value: !Ref WsConnectionsTable
+
+  WsConnectionsTableArn:
+    Description: DynamoDB table ARN for WebSocket connections
+    Value: !GetAtt WsConnectionsTable.Arn
+
+  AgentEventsTableName:
+    Description: DynamoDB table name for agent events (24h TTL)
+    Value: !Ref AgentEventsTable
+
+  AgentEventsTableArn:
+    Description: DynamoDB table ARN for agent events
+    Value: !GetAtt AgentEventsTable.Arn
+
+  PendingDecisionsTableName:
+    Description: DynamoDB table name for pending decisions
+    Value: !Ref PendingDecisionsTable
+
+  PendingDecisionsTableArn:
+    Description: DynamoDB table ARN for pending decisions
+    Value: !GetAtt PendingDecisionsTable.Arn
+
+  SmsDedupeTableName:
+    Description: DynamoDB table name for SMS deduplication
+    Value: !Ref SmsDedupeTable
+
+  SmsDedupeTableArn:
+    Description: DynamoDB table ARN for SMS deduplication
+    Value: !GetAtt SmsDedupeTable.Arn
+
+  AdminActionsTableName:
+    Description: DynamoDB table name for admin actions
+    Value: !Ref AdminActionsTable
+
+  AdminActionsTableArn:
+    Description: DynamoDB table ARN for admin actions
+    Value: !GetAtt AdminActionsTable.Arn

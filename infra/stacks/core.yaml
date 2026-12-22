@@ -16,8 +16,17 @@ Parameters:
     Default: ""
     Description: Email address for AWS Budgets cost guardrail alerts (optional).
 
+  EnableCloudFront:
+    Type: String
+    Default: "true"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set to false to skip CloudFront distribution creation while account verification is pending.
+
 Conditions:
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+  UseCloudFront: !Equals [!Ref EnableCloudFront, "true"]
 
 Resources:
   # ---------------------------------------------------------------------------
@@ -126,6 +135,7 @@ Resources:
 
   WebOriginAccessControl:
     Type: AWS::CloudFront::OriginAccessControl
+    Condition: UseCloudFront
     Properties:
       OriginAccessControlConfig:
         Name: !Sub pact-v2-web-oac-${StageName}
@@ -136,6 +146,7 @@ Resources:
 
   WebDistribution:
     Type: AWS::CloudFront::Distribution
+    Condition: UseCloudFront
     Properties:
       DistributionConfig:
         Enabled: true
@@ -174,6 +185,7 @@ Resources:
 
   WebBucketPolicy:
     Type: AWS::S3::BucketPolicy
+    Condition: UseCloudFront
     Properties:
       Bucket: !Ref WebBucket
       PolicyDocument:
@@ -522,12 +534,12 @@ Outputs:
     Value: !Ref WebBucket
 
   WebDistributionId:
-    Description: CloudFront distribution ID
-    Value: !Ref WebDistribution
+    Description: CloudFront distribution ID (empty when EnableCloudFront=false)
+    Value: !If [UseCloudFront, !Ref WebDistribution, ""]
 
   WebDistributionDomain:
-    Description: CloudFront distribution domain name
-    Value: !GetAtt WebDistribution.DomainName
+    Description: CloudFront distribution domain name (empty when EnableCloudFront=false)
+    Value: !If [UseCloudFront, !GetAtt WebDistribution.DomainName, ""]
 
   GroqApiKeyParamPath:
     Description: SSM Parameter Store path for the Groq API key

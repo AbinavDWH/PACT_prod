@@ -15,7 +15,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import org.humanitarian.fieldapp.appContainer
 import org.humanitarian.fieldapp.core.auth.AuthState
+import org.humanitarian.fieldapp.core.auth.FieldUid
 import org.humanitarian.fieldapp.field.FieldHomeScreen
+import org.humanitarian.fieldapp.field.send.FieldModule
+import org.humanitarian.fieldapp.field.sos.AndroidLocationSource
+import org.humanitarian.fieldapp.field.sos.SosForm
+import org.humanitarian.fieldapp.field.sos.SosScreen
+import org.humanitarian.fieldapp.field.sos.SosViewModel
 import org.humanitarian.fieldapp.relay.RelayHomeScreen
 import org.humanitarian.fieldapp.ui.auth.LoginScreen
 import org.humanitarian.fieldapp.ui.auth.LoginViewModel
@@ -30,6 +36,8 @@ object Routes {
     const val FIELD = "field"
     const val RELAY = "relay"
     const val SETTINGS = "settings"
+    const val SOS = "field/sos"
+    const val SOS_SENT = "sos_sent"
 }
 
 @Composable
@@ -64,7 +72,31 @@ fun PactNavHost() {
                 )
             }
         }
-        composable(Routes.FIELD) { if (authState is AuthState.SignedIn) FieldHomeScreen() }
+        composable(Routes.FIELD) { entry ->
+            val justSent by entry.savedStateHandle.getStateFlow(Routes.SOS_SENT, false).collectAsState()
+            if (authState is AuthState.SignedIn) FieldHomeScreen(onNewSos = { nav.navigate(Routes.SOS) }, justSent = justSent)
+        }
+        composable(Routes.SOS) {
+            val s = authState as? AuthState.SignedIn ?: return@composable
+            val context = LocalContext.current
+            val uid = FieldUid.fromSub(s.claims.sub)
+            val vm: SosViewModel = viewModel(factory = viewModelFactory {
+                initializer {
+                    val chain = FieldModule.chain(context)
+                    SosViewModel(SosForm(container.codec.taxonomy), AndroidLocationSource(context)) { report, need ->
+                        chain.submitNeed(uid, report, need)
+                    }
+                }
+            })
+            SosScreen(
+                vm, container.codec.taxonomy,
+                onSent = {
+                    nav.previousBackStackEntry?.savedStateHandle?.set(Routes.SOS_SENT, true)
+                    nav.popBackStack()
+                },
+                onCancel = { nav.popBackStack() },
+            )
+        }
         composable(Routes.RELAY) { if (authState is AuthState.SignedIn) RelayHomeScreen() }
         composable(Routes.SETTINGS) { ServerSettingsScreen(container.serverConfig, container.deviceSettings, onDone = { nav.popBackStack() }) }
     }

@@ -31,7 +31,11 @@ class FieldSendChainTest : DbTestBase() {
     /** Scripted radio: each call pops the next result (default Sent) and is recorded. */
     private val smsResults = ArrayDeque<SmsResult>()
     private val smsSent = mutableListOf<Pair<String, String>>()
-    private val sms = SmsTransport { phone, text -> smsSent += phone to text; smsResults.removeFirstOrNull() ?: SmsResult.Sent }
+    private var smsThrows = false
+    private val sms = SmsTransport { phone, text ->
+        if (smsThrows) error("radio crashed")
+        smsSent += phone to text; smsResults.removeFirstOrNull() ?: SmsResult.Sent
+    }
 
     private val ackTimeouts = mutableListOf<Pair<String, Long>>()
     private val smsRetries = mutableListOf<String>()
@@ -274,5 +278,15 @@ class FieldSendChainTest : DbTestBase() {
         assertEquals(listOf(1, 2), listOf(item(a).seq, item(b).seq))
         assertTrue(item(b).frame.startsWith("Q|002|"))
         assertNull(db.outbox().byClientId("nope"))
+    }
+
+    @Test
+    fun crashDuringFirstAttemptStillReturnsTheQueuedReport() = runBlocking {
+        online = false
+        smsThrows = true
+        val id = chain.submitNeed("U1", report, need)
+        assertEquals(OutboxStatus.QUEUED, item(id).status)
+        assertEquals(listOf(id), smsRetries)
+        assertEquals(1, httpKicks)
     }
 }

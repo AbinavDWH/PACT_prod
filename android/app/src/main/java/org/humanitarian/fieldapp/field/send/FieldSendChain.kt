@@ -1,6 +1,8 @@
 package org.humanitarian.fieldapp.field.send
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.humanitarian.fieldapp.core.codec.DecodedFrame
 import org.humanitarian.fieldapp.core.codec.FrameCodec
 import org.humanitarian.fieldapp.core.codec.SosReport
@@ -78,7 +80,17 @@ class FieldSendChain(
                 ),
             )
         }
-        process(clientId)
+        // The report is safely queued. The first attempt must not be cut short by the screen
+        // closing: a cancelled HTTPS POST may still have arrived without being recorded, and a
+        // later SMS would then duplicate it. Any other failure leaves it QUEUED for the retry.
+        withContext(NonCancellable) {
+            try {
+                process(clientId)
+            } catch (_: Exception) {
+                scheduler.scheduleSmsRetry(clientId, SMS_RETRY_MS)
+                scheduler.kickHttp()
+            }
+        }
         return clientId
     }
 

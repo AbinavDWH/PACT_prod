@@ -2004,11 +2004,18 @@ components:
       properties:
         run_id:
           $ref: '#/components/schemas/RunId'
+        request_id:
+          $ref: '#/components/schemas/CompactId'
         status:
           type: string
           enum:
             - accepted
             - duplicate
+        ack_frame:
+          type: string
+          pattern: '^C\|.+\|[0-9A-F]{4}$'
+          maxLength: 160
+          description: Immediate C-frame acknowledgment pushed to the originating gateway when present.
 
     OutboxAckRequest:
       type: object

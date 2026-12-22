@@ -59,6 +59,8 @@ Resources:
         PendingDecisionsTableArn: !GetAtt CoreStack.Outputs.PendingDecisionsTableArn
         SmsDedupeTableName: !GetAtt CoreStack.Outputs.SmsDedupeTableName
         SmsDedupeTableArn: !GetAtt CoreStack.Outputs.SmsDedupeTableArn
+        SmsReplyRoutesTableName: !GetAtt CoreStack.Outputs.SmsReplyRoutesTableName
+        SmsReplyRoutesTableArn: !GetAtt CoreStack.Outputs.SmsReplyRoutesTableArn
         AdminActionsTableName: !GetAtt CoreStack.Outputs.AdminActionsTableName
         AdminActionsTableArn: !GetAtt CoreStack.Outputs.AdminActionsTableArn
 

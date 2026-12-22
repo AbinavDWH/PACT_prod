@@ -72,6 +72,11 @@ Parameters:
   SmsDedupeTableArn:
     Type: String
 
+  SmsReplyRoutesTableName:
+    Type: String
+  SmsReplyRoutesTableArn:
+    Type: String
+
   AdminActionsTableName:
     Type: String
   AdminActionsTableArn:
@@ -151,12 +156,26 @@ Resources:
       RouteSelectionExpression: $request.body.action
       Description: PACT v2 agent event stream WebSocket API (admin/dispatcher)
 
-  AgentsWsIntegration:
+  AgentsWsConnectIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
       ApiId: !Ref AgentsWsApi
       IntegrationType: AWS_PROXY
-      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsAgentsFn.Arn}/invocations"
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsConnectFn.Arn}/invocations"
+
+  AgentsWsDisconnectIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsDisconnectFn.Arn}/invocations"
+
+  AgentsWsPingIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsPingFn.Arn}/invocations"
 
   AgentsWsConnectRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -164,7 +183,7 @@ Resources:
       ApiId: !Ref AgentsWsApi
       RouteKey: $connect
       AuthorizationType: NONE
-      Target: !Sub "integrations/${AgentsWsIntegration}"
+      Target: !Sub "integrations/${AgentsWsConnectIntegration}"
 
   AgentsWsDisconnectRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -172,7 +191,7 @@ Resources:
       ApiId: !Ref AgentsWsApi
       RouteKey: $disconnect
       AuthorizationType: NONE
-      Target: !Sub "integrations/${AgentsWsIntegration}"
+      Target: !Sub "integrations/${AgentsWsDisconnectIntegration}"
 
   AgentsWsPingRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -180,7 +199,7 @@ Resources:
       ApiId: !Ref AgentsWsApi
       RouteKey: ping
       AuthorizationType: NONE
-      Target: !Sub "integrations/${AgentsWsIntegration}"
+      Target: !Sub "integrations/${AgentsWsPingIntegration}"
 
   AgentsWsDefaultRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -188,7 +207,7 @@ Resources:
       ApiId: !Ref AgentsWsApi
       RouteKey: $default
       AuthorizationType: NONE
-      Target: !Sub "integrations/${AgentsWsIntegration}"
+      Target: !Sub "integrations/${AgentsWsPingIntegration}"
 
   AgentsWsDeployment:
     Type: AWS::ApiGatewayV2::Deployment
@@ -207,11 +226,27 @@ Resources:
       StageName: !Ref StageName
       DeploymentId: !Ref AgentsWsDeployment
 
-  WsAgentsInvokePermission:
+  AgentsWsConnectPermission:
     Type: AWS::Lambda::Permission
     Properties:
       Action: lambda:InvokeFunction
-      FunctionName: !Ref WsAgentsFn
+      FunctionName: !Ref WsConnectFn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApi}/*"
+
+  AgentsWsDisconnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsDisconnectFn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApi}/*"
+
+  AgentsWsPingPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsPingFn
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApi}/*"
 
@@ -226,12 +261,33 @@ Resources:
       RouteSelectionExpression: $request.body.action
       Description: PACT v2 volunteer SMS gateway control WebSocket API
 
-  GatewayWsIntegration:
+  GatewayWsConnectIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
       ApiId: !Ref GatewayWsApi
       IntegrationType: AWS_PROXY
-      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsGatewayFn.Arn}/invocations"
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsConnectFn.Arn}/invocations"
+
+  GatewayWsDisconnectIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsDisconnectFn.Arn}/invocations"
+
+  GatewayWsPingIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsPingFn.Arn}/invocations"
+
+  GatewayWsOutboxAckIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${OutboxAckFn.Arn}/invocations"
 
   GatewayWsConnectRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -239,7 +295,7 @@ Resources:
       ApiId: !Ref GatewayWsApi
       RouteKey: $connect
       AuthorizationType: NONE
-      Target: !Sub "integrations/${GatewayWsIntegration}"
+      Target: !Sub "integrations/${GatewayWsConnectIntegration}"
 
   GatewayWsDisconnectRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -247,7 +303,7 @@ Resources:
       ApiId: !Ref GatewayWsApi
       RouteKey: $disconnect
       AuthorizationType: NONE
-      Target: !Sub "integrations/${GatewayWsIntegration}"
+      Target: !Sub "integrations/${GatewayWsDisconnectIntegration}"
 
   GatewayWsPingRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -255,7 +311,7 @@ Resources:
       ApiId: !Ref GatewayWsApi
       RouteKey: ping
       AuthorizationType: NONE
-      Target: !Sub "integrations/${GatewayWsIntegration}"
+      Target: !Sub "integrations/${GatewayWsPingIntegration}"
 
   GatewayWsOutboxAckRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -263,7 +319,7 @@ Resources:
       ApiId: !Ref GatewayWsApi
       RouteKey: outbox_ack
       AuthorizationType: NONE
-      Target: !Sub "integrations/${GatewayWsIntegration}"
+      Target: !Sub "integrations/${GatewayWsOutboxAckIntegration}"
 
   GatewayWsDefaultRoute:
     Type: AWS::ApiGatewayV2::Route
@@ -271,7 +327,7 @@ Resources:
       ApiId: !Ref GatewayWsApi
       RouteKey: $default
       AuthorizationType: NONE
-      Target: !Sub "integrations/${GatewayWsIntegration}"
+      Target: !Sub "integrations/${GatewayWsPingIntegration}"
 
   GatewayWsDeployment:
     Type: AWS::ApiGatewayV2::Deployment
@@ -291,11 +347,35 @@ Resources:
       StageName: !Ref StageName
       DeploymentId: !Ref GatewayWsDeployment
 
-  WsGatewayInvokePermission:
+  GatewayWsConnectPermission:
     Type: AWS::Lambda::Permission
     Properties:
       Action: lambda:InvokeFunction
-      FunctionName: !Ref WsGatewayFn
+      FunctionName: !Ref WsConnectFn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/*"
+
+  GatewayWsDisconnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsDisconnectFn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/*"
+
+  GatewayWsPingPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsPingFn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/*"
+
+  GatewayWsOutboxAckPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref OutboxAckFn
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/*"
 
@@ -326,16 +406,28 @@ Resources:
       LogGroupName: !Sub /aws/lambda/pact-v2-gateway-admin-status-${StageName}
       RetentionInDays: 7
 
-  WsAgentsLogGroup:
+  WsConnectLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/pact-v2-ws-agents-${StageName}
+      LogGroupName: !Sub /aws/lambda/pact-v2-ws-connect-${StageName}
       RetentionInDays: 7
 
-  WsGatewayLogGroup:
+  WsDisconnectLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/pact-v2-ws-gateway-${StageName}
+      LogGroupName: !Sub /aws/lambda/pact-v2-ws-disconnect-${StageName}
+      RetentionInDays: 7
+
+  WsPingLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-ws-ping-${StageName}
+      RetentionInDays: 7
+
+  OutboxAckLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-outbox-ack-${StageName}
       RetentionInDays: 7
 
   SmsInboundLogGroup:
@@ -474,69 +566,143 @@ Resources:
             Path: /api/v1/admin/gateways/{id}/status
             Method: POST
 
-  WsAgentsFn:
+  WsConnectFn:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub pact-v2-ws-agents-${StageName}
-      Handler: handlers/ws_agents.handler
+      FunctionName: !Sub pact-v2-ws-connect-${StageName}
+      Handler: handlers/ws_connect.handler
       LoggingConfig:
-        LogGroup: !Ref WsAgentsLogGroup
+        LogGroup: !Ref WsConnectLogGroup
       Environment:
         Variables:
-          AGENTS_WS_MANAGEMENT_ENDPOINT: !Sub "https://${AgentsWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+          AGENTS_WS_API_ID: !Ref AgentsWsApi
+          GATEWAY_WS_API_ID: !Ref GatewayWsApi
+          WS_CONNECTION_TTL_SECONDS: "900"
       Policies:
         - Statement:
-            - Sid: WsConnectionsCrud
+            - Sid: WsConnectConnectionsWrite
               Effect: Allow
               Action:
-                - dynamodb:GetItem
                 - dynamodb:PutItem
-                - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
-                - dynamodb:Query
               Resource:
                 - !Ref WsConnectionsTableArn
-                - !Sub "${WsConnectionsTableArn}/index/*"
-            - Sid: ManageAgentsWsConnections
+            - Sid: WsConnectGatewayLookupAndOnline
               Effect: Allow
               Action:
-                - execute-api:ManageConnections
-              Resource:
-                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApi}/${StageName}/*"
-
-  WsGatewayFn:
-    Type: AWS::Serverless::Function
-    Properties:
-      FunctionName: !Sub pact-v2-ws-gateway-${StageName}
-      Handler: handlers/ws_gateway.handler
-      LoggingConfig:
-        LogGroup: !Ref WsGatewayLogGroup
-      Environment:
-        Variables:
-          GATEWAY_WS_MANAGEMENT_ENDPOINT: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
-      Policies:
-        - Statement:
-            - Sid: WsGatewayTablesCrud
-              Effect: Allow
-              Action:
-                - dynamodb:GetItem
-                - dynamodb:PutItem
                 - dynamodb:UpdateItem
-                - dynamodb:DeleteItem
-                - dynamodb:Query
               Resource:
-                - !Ref WsConnectionsTableArn
-                - !Sub "${WsConnectionsTableArn}/index/*"
                 - !Ref GatewaysTableArn
-                - !Sub "${GatewaysTableArn}/index/*"
-                - !Ref OutboundSmsTableArn
-                - !Sub "${OutboundSmsTableArn}/index/*"
+            - Sid: WsConnectGatewayQueryByUid
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${GatewaysTableArn}/index/uid-index"
+
+  WsDisconnectFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-ws-disconnect-${StageName}
+      Handler: handlers/ws_disconnect.handler
+      LoggingConfig:
+        LogGroup: !Ref WsDisconnectLogGroup
+      Policies:
+        - Statement:
+            - Sid: WsDisconnectConnectionsDelete
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:DeleteItem
+              Resource:
+                - !Ref WsConnectionsTableArn
+            - Sid: WsDisconnectGatewayOffline
+              Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref GatewaysTableArn
+
+  WsPingFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-ws-ping-${StageName}
+      Handler: handlers/ws_ping.handler
+      LoggingConfig:
+        LogGroup: !Ref WsPingLogGroup
+      Environment:
+        Variables:
+          WS_MANAGEMENT_ENDPOINT: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+          GATEWAY_WS_MANAGEMENT_ENDPOINT: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+          WS_CONNECTION_TTL_SECONDS: "900"
+      Policies:
+        - Statement:
+            - Sid: WsPingConnectionsRefresh
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource:
+                - !Ref WsConnectionsTableArn
+            - Sid: WsPingGatewayReadAndHeartbeat
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref GatewaysTableArn
             - Sid: ManageGatewayWsConnections
               Effect: Allow
               Action:
                 - execute-api:ManageConnections
               Resource:
                 - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/${StageName}/*"
+
+  OutboxAckFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-outbox-ack-${StageName}
+      Handler: handlers/outbox_ack.handler
+      LoggingConfig:
+        LogGroup: !Ref OutboxAckLogGroup
+      Environment:
+        Variables:
+          SMS_REPLY_ROUTES_TABLE: !Ref SmsReplyRoutesTableName
+      Policies:
+        - Statement:
+            - Sid: OutboxAckWsConnectionLookup
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Ref WsConnectionsTableArn
+            - Sid: OutboxAckGatewayVerifyAndCounters
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref GatewaysTableArn
+            - Sid: OutboxAckGatewayQueryByUid
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${GatewaysTableArn}/index/uid-index"
+            - Sid: OutboxAckOutboxUpdate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref OutboundSmsTableArn
+            - Sid: OutboxAckPurgeReplyRouteDeleteOnly
+              Effect: Allow
+              Action:
+                - dynamodb:DeleteItem
+              Resource:
+                - !Ref SmsReplyRoutesTableArn
       Events:
         AckGatewayOutbox:
           Type: HttpApi
@@ -740,13 +906,21 @@ Outputs:
     Description: ARN of GatewayAdminStatusFn
     Value: !GetAtt GatewayAdminStatusFn.Arn
 
-  WsAgentsFnArn:
-    Description: ARN of WsAgentsFn
-    Value: !GetAtt WsAgentsFn.Arn
+  WsConnectFnArn:
+    Description: ARN of WsConnectFn
+    Value: !GetAtt WsConnectFn.Arn
 
-  WsGatewayFnArn:
-    Description: ARN of WsGatewayFn
-    Value: !GetAtt WsGatewayFn.Arn
+  WsDisconnectFnArn:
+    Description: ARN of WsDisconnectFn
+    Value: !GetAtt WsDisconnectFn.Arn
+
+  WsPingFnArn:
+    Description: ARN of WsPingFn
+    Value: !GetAtt WsPingFn.Arn
+
+  OutboxAckFnArn:
+    Description: ARN of OutboxAckFn
+    Value: !GetAtt OutboxAckFn.Arn
 
   SmsInboundFnArn:
     Description: ARN of SmsInboundFn

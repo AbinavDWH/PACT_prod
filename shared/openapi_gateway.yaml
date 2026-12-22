@@ -2013,17 +2013,23 @@ components:
     OutboxAckRequest:
       type: object
       additionalProperties: false
-      required: [status, sent_at]
+      required: [status]
       properties:
         status:
           type: string
           enum:
             - sent
+            - delivered
             - failed
         error_code:
           type: ['string', 'null']
           maxLength: 64
+        error_message:
+          type: ['string', 'null']
+          maxLength: 256
         sent_at:
+          $ref: '#/components/schemas/Timestamp'
+        delivered_at:
           $ref: '#/components/schemas/Timestamp'
 
     OutboxAckResponse:
@@ -2039,6 +2045,7 @@ components:
           type: string
           enum:
             - sent
+            - delivered
             - failed
         acknowledged_at:
           $ref: '#/components/schemas/Timestamp'
@@ -2087,10 +2094,16 @@ components:
           type: string
           enum:
             - sent
+            - delivered
             - failed
         error_code:
           type: ['string', 'null']
           maxLength: 64
+        error_message:
+          type: ['string', 'null']
+          maxLength: 256
+        delivered_at:
+          $ref: '#/components/schemas/Timestamp'
 
     WsOutboundSmsPush:
       type: object

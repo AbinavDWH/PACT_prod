@@ -1,0 +1,116 @@
+# Path-filtered staging CD for PACT v2 (ap-south-1).
+# Required GitHub repository secrets:
+#   - AWS_DEPLOY_ROLE_ARN (IAM role trusted by GitHub OIDC for AbinavDWH/PACT_prod)
+#   - VITE_API_BASE_URL
+#   - VITE_WS_URL
+#   - VITE_COGNITO_USER_POOL_ID
+#   - VITE_COGNITO_CLIENT_ID
+name: Deploy Staging
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'infra/**'
+              - 'services/**'
+              - 'shared/**'
+            web:
+              - 'web/**'
+
+  deploy-backend:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+      - name: Build ARM64 SAM artifacts
+        working-directory: infra
+        run: sam build --template-file template.yaml --use-container --cached --parallel
+      - name: Stage shared schemas into pipeline build artifacts
+        run: ./infra/scripts/stage_pipeline_schemas.sh
+      - name: Deploy staging stack
+        working-directory: infra
+        run: sam deploy --config-file samconfig.toml --no-confirm-changeset --no-fail-on-empty-changeset
+
+  deploy-web:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install and build web portal
+        working-directory: web
+        env:
+          VITE_AWS_REGION: ap-south-1
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_WS_URL: ${{ secrets.VITE_WS_URL }}
+          VITE_COGNITO_USER_POOL_ID: ${{ secrets.VITE_COGNITO_USER_POOL_ID }}
+          VITE_COGNITO_CLIENT_ID: ${{ secrets.VITE_COGNITO_CLIENT_ID }}
+          VITE_ENABLE_MOCKS: 'false'
+        run: npm ci && npm run build
+      - name: Sync dist/ to staging S3 web bucket
+        run: aws s3 sync web/dist/ s3://pact-v2-web-staging-438677359901 --delete --region ap-south-1
+      - name: Invalidate CloudFront distribution if enabled
+        run: |
+          CORE_STACK_ARN="$(aws cloudformation describe-stack-resources \
+            --region ap-south-1 \
+            --stack-name pact-v2-staging \
+            --logical-resource-id CoreStack \
+            --query 'StackResources[0].PhysicalResourceId' \
+            --output text)"
+          DIST_ID="$(aws cloudformation describe-stacks \
+            --region ap-south-1 \
+            --stack-name "$CORE_STACK_ARN" \
+            --query "Stacks[0].Outputs[?OutputKey=='WebDistributionId'].OutputValue" \
+            --output text)"
+          if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]]; then
+            echo "Creating CloudFront invalidation for distribution ${DIST_ID}"
+            aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths '/*'
+          else
+            echo "WebDistributionId is empty (EnableCloudFront=false); skipping invalidation."
+          fi

@@ -16,6 +16,9 @@ Parameters:
     Default: ""
     Description: Email address for AWS Budgets cost guardrail alerts (optional).
 
+Conditions:
+  IsStaging: !Equals [!Ref StageName, staging]
+
 Resources:
   CoreStack:
     Type: AWS::Serverless::Application
@@ -25,13 +28,39 @@ Resources:
         StageName: !Ref StageName
         AlertEmail: !Ref AlertEmail
 
-  # GatewayStack (ABI-04) — API Gateway & HTTP/WebSocket handlers
-  # GatewayStack:
-  #   Type: AWS::Serverless::Application
-  #   Properties:
-  #     Location: ./stacks/gateway.yaml
-  #     Parameters:
-  #       StageName: !Ref StageName
+  GatewayStack:
+    Type: AWS::Serverless::Application
+    Properties:
+      Location: ./stacks/gateway.yaml
+      Parameters:
+        StageName: !Ref StageName
+        AllowedOrigins: !If
+          - IsStaging
+          - !Sub "https://${CoreStack.Outputs.WebDistributionDomain},http://localhost:5173"
+          - !Sub "https://${CoreStack.Outputs.WebDistributionDomain}"
+        UserPoolId: !GetAtt CoreStack.Outputs.UserPoolId
+        UserPoolClientId: !GetAtt CoreStack.Outputs.UserPoolClientId
+        HmacSecretParamPath: !GetAtt CoreStack.Outputs.HmacSecretParamPath
+        RequestsTableName: !GetAtt CoreStack.Outputs.RequestsTableName
+        RequestsTableArn: !GetAtt CoreStack.Outputs.RequestsTableArn
+        OffersTableName: !GetAtt CoreStack.Outputs.OffersTableName
+        OffersTableArn: !GetAtt CoreStack.Outputs.OffersTableArn
+        MatchesTableName: !GetAtt CoreStack.Outputs.MatchesTableName
+        MatchesTableArn: !GetAtt CoreStack.Outputs.MatchesTableArn
+        GatewaysTableName: !GetAtt CoreStack.Outputs.GatewaysTableName
+        GatewaysTableArn: !GetAtt CoreStack.Outputs.GatewaysTableArn
+        OutboundSmsTableName: !GetAtt CoreStack.Outputs.OutboundSmsTableName
+        OutboundSmsTableArn: !GetAtt CoreStack.Outputs.OutboundSmsTableArn
+        WsConnectionsTableName: !GetAtt CoreStack.Outputs.WsConnectionsTableName
+        WsConnectionsTableArn: !GetAtt CoreStack.Outputs.WsConnectionsTableArn
+        AgentEventsTableName: !GetAtt CoreStack.Outputs.AgentEventsTableName
+        AgentEventsTableArn: !GetAtt CoreStack.Outputs.AgentEventsTableArn
+        PendingDecisionsTableName: !GetAtt CoreStack.Outputs.PendingDecisionsTableName
+        PendingDecisionsTableArn: !GetAtt CoreStack.Outputs.PendingDecisionsTableArn
+        SmsDedupeTableName: !GetAtt CoreStack.Outputs.SmsDedupeTableName
+        SmsDedupeTableArn: !GetAtt CoreStack.Outputs.SmsDedupeTableArn
+        AdminActionsTableName: !GetAtt CoreStack.Outputs.AdminActionsTableName
+        AdminActionsTableArn: !GetAtt CoreStack.Outputs.AdminActionsTableArn
 
   # PipelineStack (ABI-10) — Async processing pipeline
   # PipelineStack:
@@ -65,3 +94,15 @@ Outputs:
   HmacSecretParamPath:
     Description: SSM Parameter Store path for the HMAC signing secret
     Value: !GetAtt CoreStack.Outputs.HmacSecretParamPath
+
+  HttpApiUrl:
+    Description: Invoke URL for the PACT v2 HTTP API
+    Value: !GetAtt GatewayStack.Outputs.HttpApiUrl
+
+  AgentsWsUrl:
+    Description: WebSocket URL for /ws/agents (admin/dispatcher)
+    Value: !GetAtt GatewayStack.Outputs.AgentsWsUrl
+
+  GatewayWsUrl:
+    Description: WebSocket URL for /ws/gateway (volunteer_gw)
+    Value: !GetAtt GatewayStack.Outputs.GatewayWsUrl

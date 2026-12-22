@@ -1,0 +1,67 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: PACT v2 root SAM stack (scale-to-zero, ap-south-1)
+
+Parameters:
+  StageName:
+    Type: String
+    AllowedValues:
+      - staging
+      - prod
+    Default: staging
+    Description: Deployment stage name.
+
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Email address for AWS Budgets cost guardrail alerts (optional).
+
+Resources:
+  CoreStack:
+    Type: AWS::Serverless::Application
+    Properties:
+      Location: ./stacks/core.yaml
+      Parameters:
+        StageName: !Ref StageName
+        AlertEmail: !Ref AlertEmail
+
+  # GatewayStack (ABI-04) — API Gateway & HTTP/WebSocket handlers
+  # GatewayStack:
+  #   Type: AWS::Serverless::Application
+  #   Properties:
+  #     Location: ./stacks/gateway.yaml
+  #     Parameters:
+  #       StageName: !Ref StageName
+
+  # PipelineStack (ABI-10) — Async processing pipeline
+  # PipelineStack:
+  #   Type: AWS::Serverless::Application
+  #   Properties:
+  #     Location: ./stacks/pipeline.yaml
+  #     Parameters:
+  #       StageName: !Ref StageName
+
+Outputs:
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !GetAtt CoreStack.Outputs.UserPoolId
+
+  UserPoolClientId:
+    Description: Cognito User Pool App Client ID
+    Value: !GetAtt CoreStack.Outputs.UserPoolClientId
+
+  WebBucketName:
+    Description: Private S3 bucket name for static web hosting
+    Value: !GetAtt CoreStack.Outputs.WebBucketName
+
+  WebDistributionDomain:
+    Description: CloudFront distribution domain name for static web hosting
+    Value: !GetAtt CoreStack.Outputs.WebDistributionDomain
+
+  GroqApiKeyParamPath:
+    Description: SSM Parameter Store path for the Groq API key
+    Value: !GetAtt CoreStack.Outputs.GroqApiKeyParamPath
+
+  HmacSecretParamPath:
+    Description: SSM Parameter Store path for the HMAC signing secret
+    Value: !GetAtt CoreStack.Outputs.HmacSecretParamPath

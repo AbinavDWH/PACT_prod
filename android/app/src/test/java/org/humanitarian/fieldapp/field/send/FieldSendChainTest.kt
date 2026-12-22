@@ -331,4 +331,12 @@ class FieldSendChainTest : DbTestBase() {
         assertEquals(OutboxStatus.SENT_HTTP, item(id).status)
         assertEquals(0, smsSent.size)
     }
+
+    @Test
+    fun reportKeepsWhereItWasSentFromForTheMap() = runBlocking {
+        online = false
+        val id = chain.submitNeed("U1", report, need)
+        val r = db.reports().byClientId(id)!!
+        assertEquals(23.25991 to 77.41263, r.lat to r.lon)
+    }
 }

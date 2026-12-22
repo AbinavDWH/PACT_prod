@@ -112,6 +112,9 @@ data class SubmittedReport(
     @ColumnInfo(name = "eta_min") val etaMin: Int? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    /** Where the report was sent from (v4, for the offline map). Stays on this phone. */
+    val lat: Double? = null,
+    val lon: Double? = null,
 )
 
 enum class RelayInboundStatus { PENDING, FAILED }

@@ -62,7 +62,7 @@ class MigrationTest {
             assertEquals(7, item.seq)
             assertEquals(OutboxStatus.QUEUED, item.status)
             assertEquals("", item.smsTried)
-            assertEquals(3, migrated.openHelper.readableDatabase.version)
+            assertEquals(4, migrated.openHelper.readableDatabase.version)
             assertEquals(emptyList<Mission>(), migrated.missions().all("ORG1"))
         } finally {
             migrated.close()
@@ -78,6 +78,27 @@ class MigrationTest {
         try {
             migrated.missions().upsert(Mission("M1", "ORG1", "W:2", 13.08, 80.27, 30, "assigned", null, "sms", 1))
             assertEquals("W:2", migrated.missions().byId("M1")!!.items)
+        } finally {
+            migrated.close()
+        }
+    }
+
+    @Test
+    fun v3ToV4AddsReportCoordinates() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val file = context.getDatabasePath("migrate3.db")
+        createFromSchema(file, 3)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL(
+                "INSERT INTO submitted_reports (client_id, uid, seq, situation, urgency, headcount_code, needs, created_at, updated_at) " +
+                    "VALUES ('c1', 'U1', 3, '1', 'C', '2', 'W', 1, 1)",
+            )
+        }
+        val migrated = Room.databaseBuilder(context, PactDatabase::class.java, "migrate3.db").build()
+        try {
+            val r = migrated.reports().byClientId("c1")!!
+            assertEquals(3, r.seq)
+            assertEquals(null, r.lat) // older reports simply have no pin
         } finally {
             migrated.close()
         }

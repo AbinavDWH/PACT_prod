@@ -77,7 +77,7 @@ class FieldSendChain(
                 SubmittedReport(
                     clientId = clientId, uid = uid, seq = n, situation = report.situation, urgency = report.urgency,
                     headcountCode = report.headcount, needs = report.needs.sorted().joinToString(","),
-                    createdAt = t, updatedAt = t,
+                    createdAt = t, updatedAt = t, lat = report.lat, lon = report.lon,
                 ),
             )
         }

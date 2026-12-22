@@ -32,6 +32,7 @@ fun ServerSettingsScreen(store: ServerConfigStore, device: DeviceSettings, onDon
     var region by rememberSaveable { mutableStateOf(current.cognitoRegion) }
     var clientId by rememberSaveable { mutableStateOf(current.cognitoClientId) }
     var ownPhone by rememberSaveable { mutableStateOf(device.ownPhoneE164.orEmpty()) }
+    var mapStyle by rememberSaveable { mutableStateOf(device.mapStyleUrl) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(
@@ -47,14 +48,20 @@ fun ServerSettingsScreen(store: ServerConfigStore, device: DeviceSettings, onDon
         OutlinedTextField(ownPhone, { ownPhone = it }, label = { Text("This phone's number, e.g. +919876543210 (optional)") },
             singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Used only on this phone, so it never picks itself as an SMS relay.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(mapStyle, { mapStyle = it }, label = { Text("Map style URL (https://…)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text("Offline map areas are downloaded from this map server. Leave blank for the default.",
+            style = MaterialTheme.typography.bodySmall)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             onClick = {
                 runCatching {
                     val cfg = ServerConfig.normalized(api, ws, region, clientId)
                     val phone = DeviceSettings.normalizePhone(ownPhone)
+                    val style = DeviceSettings.normalizeStyleUrl(mapStyle)
                     store.set(cfg)
                     device.ownPhoneE164 = phone
+                    device.mapStyleUrl = style
                 }
                     .onSuccess { onDone() }
                     .onFailure { error = it.message }

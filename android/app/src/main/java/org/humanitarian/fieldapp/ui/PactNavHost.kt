@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -35,10 +37,16 @@ fun PactNavHost() {
     val container = LocalContext.current.appContainer
     val authState by container.auth.state.collectAsState()
     val nav = rememberNavController()
+    val scope = rememberCoroutineScope()
 
     // Session ended (sign-out or revoked refresh token): drop back to the login screen.
     LaunchedEffect(authState) {
         if (authState is AuthState.SignedOut) nav.popBackStack(Routes.HOME, inclusive = false)
+        if (authState is AuthState.SignedIn) {
+            // Reports queued while signed out or offline go out now; refresh the volunteer list.
+            container.scheduler.kickOutbox()
+            container.scheduler.syncGatewaysNow()
+        }
     }
 
     NavHost(navController = nav, startDestination = Routes.HOME) {
@@ -52,7 +60,7 @@ fun PactNavHost() {
                     claims = s.claims,
                     onField = { nav.navigate(Routes.FIELD) },
                     onRelay = { nav.navigate(Routes.RELAY) },
-                    onSignOut = container.auth::signOut,
+                    onSignOut = { scope.launch { container.signOut() } },
                 )
             }
         }

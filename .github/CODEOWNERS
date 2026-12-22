@@ -1,0 +1,20 @@
+# Format: <path>  <Primary>  <Backup 1>  <Backup 2>
+
+# Abi — Infra, Gateway, CI, OpenAPI contract
+/.github/                      @AbinavDWH @adhiprojs @kehsiba07
+/infra/                        @AbinavDWH @adhiprojs @kehsiba07
+/services/gateway/             @AbinavDWH @adhiprojs @Abenanthan
+/shared/openapi_gateway.yaml   @AbinavDWH @adhiprojs @kehsiba07
+
+# Adhi — Pipeline, Codec, Taxonomy/Golden/Event contracts
+/services/pipeline/            @adhiprojs @AbinavDWH @Abenanthan
+/shared/taxonomy.json          @adhiprojs @AbinavDWH @Abenanthan
+/shared/golden_vectors.json    @adhiprojs @AbinavDWH @Abenanthan
+/shared/events_schema.json     @adhiprojs @AbinavDWH @kehsiba07
+
+# Abe — Single-APK Android Client + Volunteer Relay
+/android/                      @Abenanthan @AbinavDWH @kehsiba07
+
+# Kehsi — Static Web Command Portal & QA
+/web/                          @kehsiba07 @AbinavDWH @adhiprojs
+/qa/                           @kehsiba07 @AbinavDWH @adhiprojs

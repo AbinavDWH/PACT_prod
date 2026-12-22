@@ -1,0 +1,35 @@
+# Secrets & local configs
+.env
+.env.*
+*.pem
+*.key
+*.jks
+*.keystore
+local.properties
+samconfig.local.toml
+
+# Python / SAM
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.aws-sam/
+
+# Node / Web
+node_modules/
+web/dist/
+.vite/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+*.apk
+*.aab
+
+# OS / Editor dumps
+.DS_Store
+*.log
+*.tmp

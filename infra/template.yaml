@@ -52,6 +52,7 @@ Resources:
         GatewaysTableArn: !GetAtt CoreStack.Outputs.GatewaysTableArn
         OutboundSmsTableName: !GetAtt CoreStack.Outputs.OutboundSmsTableName
         OutboundSmsTableArn: !GetAtt CoreStack.Outputs.OutboundSmsTableArn
+        OutboundSmsTableStreamArn: !GetAtt CoreStack.Outputs.OutboundSmsTableStreamArn
         WsConnectionsTableName: !GetAtt CoreStack.Outputs.WsConnectionsTableName
         WsConnectionsTableArn: !GetAtt CoreStack.Outputs.WsConnectionsTableArn
         AgentEventsTableName: !GetAtt CoreStack.Outputs.AgentEventsTableName
@@ -64,14 +65,42 @@ Resources:
         SmsReplyRoutesTableArn: !GetAtt CoreStack.Outputs.SmsReplyRoutesTableArn
         AdminActionsTableName: !GetAtt CoreStack.Outputs.AdminActionsTableName
         AdminActionsTableArn: !GetAtt CoreStack.Outputs.AdminActionsTableArn
+        # Deterministic ARN breaks circular dependency so GatewayStack builds before PipelineStack.
+        IntakeFnArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:pact-v2-intake-${StageName}"
 
-  # PipelineStack (ABI-10) — Async processing pipeline
-  # PipelineStack:
-  #   Type: AWS::Serverless::Application
-  #   Properties:
-  #     Location: ./stacks/pipeline.yaml
-  #     Parameters:
-  #       StageName: !Ref StageName
+  PipelineStack:
+    Type: AWS::Serverless::Application
+    Properties:
+      Location: ./stacks/pipeline.yaml
+      Parameters:
+        StageName: !Ref StageName
+        GroqApiKeyParamPath: !GetAtt CoreStack.Outputs.GroqApiKeyParamPath
+        HmacSecretParamPath: !GetAtt CoreStack.Outputs.HmacSecretParamPath
+        ReplyEncKeyParamPath: !GetAtt CoreStack.Outputs.ReplyEncKeyParamPath
+        RequestsTableName: !GetAtt CoreStack.Outputs.RequestsTableName
+        RequestsTableArn: !GetAtt CoreStack.Outputs.RequestsTableArn
+        OffersTableName: !GetAtt CoreStack.Outputs.OffersTableName
+        OffersTableArn: !GetAtt CoreStack.Outputs.OffersTableArn
+        MatchesTableName: !GetAtt CoreStack.Outputs.MatchesTableName
+        MatchesTableArn: !GetAtt CoreStack.Outputs.MatchesTableArn
+        GatewaysTableName: !GetAtt CoreStack.Outputs.GatewaysTableName
+        GatewaysTableArn: !GetAtt CoreStack.Outputs.GatewaysTableArn
+        OutboundSmsTableName: !GetAtt CoreStack.Outputs.OutboundSmsTableName
+        OutboundSmsTableArn: !GetAtt CoreStack.Outputs.OutboundSmsTableArn
+        WsConnectionsTableName: !GetAtt CoreStack.Outputs.WsConnectionsTableName
+        WsConnectionsTableArn: !GetAtt CoreStack.Outputs.WsConnectionsTableArn
+        AgentEventsTableName: !GetAtt CoreStack.Outputs.AgentEventsTableName
+        AgentEventsTableArn: !GetAtt CoreStack.Outputs.AgentEventsTableArn
+        PendingDecisionsTableName: !GetAtt CoreStack.Outputs.PendingDecisionsTableName
+        PendingDecisionsTableArn: !GetAtt CoreStack.Outputs.PendingDecisionsTableArn
+        SmsDedupeTableName: !GetAtt CoreStack.Outputs.SmsDedupeTableName
+        SmsDedupeTableArn: !GetAtt CoreStack.Outputs.SmsDedupeTableArn
+        SmsReplyRoutesTableName: !GetAtt CoreStack.Outputs.SmsReplyRoutesTableName
+        SmsReplyRoutesTableArn: !GetAtt CoreStack.Outputs.SmsReplyRoutesTableArn
+        AgentsWsApiId: !GetAtt GatewayStack.Outputs.AgentsWsApiId
+        AgentsWsManagementEndpoint: !GetAtt GatewayStack.Outputs.AgentsWsManagementEndpoint
+        GatewayWsApiId: !GetAtt GatewayStack.Outputs.GatewayWsApiId
+        GatewayWsManagementEndpoint: !GetAtt GatewayStack.Outputs.GatewayWsManagementEndpoint
 
 Outputs:
   UserPoolId:
@@ -113,3 +142,11 @@ Outputs:
   GatewayWsUrl:
     Description: WebSocket URL for /ws/gateway (volunteer_gw)
     Value: !GetAtt GatewayStack.Outputs.GatewayWsUrl
+
+  PipelineStateMachineArn:
+    Description: ARN of the PACT v2 pipeline Step Functions state machine
+    Value: !GetAtt PipelineStack.Outputs.PipelineStateMachineArn
+
+  IntakeFnArn:
+    Description: ARN of IntakeFn (A0/A1)
+    Value: !GetAtt PipelineStack.Outputs.IntakeFnArn

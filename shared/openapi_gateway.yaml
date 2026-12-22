@@ -1505,6 +1505,10 @@ components:
           $ref: '#/components/schemas/CompactId'
         provider_id:
           $ref: '#/components/schemas/CompactId'
+        phone_e164:
+          $ref: '#/components/schemas/PhoneE164'
+          writeOnly: true
+          description: Optional provider SMS dispatch number (write-only; never returned by GET /api/v1/offers).
         org_type:
           oneOf:
             - $ref: '#/components/schemas/OrgTypeCode'
@@ -1616,7 +1620,6 @@ components:
         - uid
         - provider_id
         - status
-        - status_seq
         - allocations
         - eta_min
         - lat

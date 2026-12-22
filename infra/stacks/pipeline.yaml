@@ -1,0 +1,467 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: PACT v2 AI pipeline stack (IntakeFn, PlanFn, GateFn, CommitFn, Step Functions, 7-day logs, NO VPC)
+
+Parameters:
+  StageName:
+    Type: String
+    AllowedValues:
+      - staging
+      - prod
+    Default: staging
+
+  GroqApiKeyParamPath:
+    Type: String
+  HmacSecretParamPath:
+    Type: String
+  ReplyEncKeyParamPath:
+    Type: String
+
+  GroqModel:
+    Type: String
+    Default: openai/gpt-oss-20b
+  OsrmUrl:
+    Type: String
+    Default: https://router.project-osrm.org
+
+  RequestsTableName:
+    Type: String
+  RequestsTableArn:
+    Type: String
+
+  OffersTableName:
+    Type: String
+  OffersTableArn:
+    Type: String
+
+  MatchesTableName:
+    Type: String
+  MatchesTableArn:
+    Type: String
+
+  GatewaysTableName:
+    Type: String
+  GatewaysTableArn:
+    Type: String
+
+  OutboundSmsTableName:
+    Type: String
+  OutboundSmsTableArn:
+    Type: String
+
+  WsConnectionsTableName:
+    Type: String
+  WsConnectionsTableArn:
+    Type: String
+
+  AgentEventsTableName:
+    Type: String
+  AgentEventsTableArn:
+    Type: String
+
+  PendingDecisionsTableName:
+    Type: String
+  PendingDecisionsTableArn:
+    Type: String
+
+  SmsDedupeTableName:
+    Type: String
+  SmsDedupeTableArn:
+    Type: String
+
+  SmsReplyRoutesTableName:
+    Type: String
+  SmsReplyRoutesTableArn:
+    Type: String
+
+  AgentsWsApiId:
+    Type: String
+  AgentsWsManagementEndpoint:
+    Type: String
+  GatewayWsApiId:
+    Type: String
+  GatewayWsManagementEndpoint:
+    Type: String
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - arm64
+    MemorySize: 256
+    CodeUri: ../../services/pipeline/
+    Environment:
+      Variables:
+        STAGE_NAME: !Ref StageName
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Explicit 7-day CloudWatch Log Groups
+  # ---------------------------------------------------------------------------
+  IntakeFnLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-intake-${StageName}
+      RetentionInDays: 7
+
+  PlanFnLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-plan-${StageName}
+      RetentionInDays: 7
+
+  GateFnLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-gate-${StageName}
+      RetentionInDays: 7
+
+  CommitFnLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-commit-${StageName}
+      RetentionInDays: 7
+
+  PipelineStateMachineLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/states/pact-v2-pipeline-${StageName}
+      RetentionInDays: 7
+
+  # ---------------------------------------------------------------------------
+  # Pipeline Lambda Functions (ARM64 Python 3.12, NO VPC)
+  # ---------------------------------------------------------------------------
+  IntakeFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      # Explicit FunctionName breaks circular dependency with GatewayStack.
+      FunctionName: !Sub pact-v2-intake-${StageName}
+      Handler: agents/intake_fn.handler
+      Timeout: 30
+      LoggingConfig:
+        LogGroup: !Ref IntakeFnLogGroup
+      Environment:
+        Variables:
+          REQUESTS_TABLE: !Ref RequestsTableName
+          MATCHES_TABLE: !Ref MatchesTableName
+          OFFERS_TABLE: !Ref OffersTableName
+          SMS_DEDUPE_TABLE: !Ref SmsDedupeTableName
+          STATE_MACHINE_ARN: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:pact-v2-pipeline-${StageName}"
+          HMAC_SECRET_PARAM_PATH: !Ref HmacSecretParamPath
+          AGENT_EVENTS_TABLE: !Ref AgentEventsTableName
+          WS_CONNECTIONS_TABLE: !Ref WsConnectionsTableName
+          WS_API_ENDPOINT: !Ref AgentsWsManagementEndpoint
+      Policies:
+        - Statement:
+            - Sid: IntakeRequestsWrite
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !Ref RequestsTableArn
+            - Sid: IntakeMatchesStatusUpdate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !Ref MatchesTableArn
+            - Sid: IntakeSmsDedupeCrud
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !Ref SmsDedupeTableArn
+            - Sid: IntakeOffersQueryProvider
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub "${OffersTableArn}/index/provider-id-index"
+            - Sid: IntakeStartPipeline
+              Effect: Allow
+              Action:
+                - states:StartExecution
+              Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:pact-v2-pipeline-${StageName}"
+            - Sid: IntakeReadHmacSecret
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HmacSecretParamPath}"
+            - Sid: BroadcasterAgentEvents
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !Ref AgentEventsTableArn
+            - Sid: BroadcasterWsConnectionsDelete
+              Effect: Allow
+              Action:
+                - dynamodb:DeleteItem
+              Resource: !Ref WsConnectionsTableArn
+            - Sid: BroadcasterWsConnectionsQueryRole
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub "${WsConnectionsTableArn}/index/role-index"
+            - Sid: BroadcasterManageAgentsWs
+              Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApiId}/${StageName}/*"
+
+  PlanFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-plan-${StageName}
+      Handler: agents/plan_fn.handler
+      MemorySize: 512
+      Timeout: 60
+      LoggingConfig:
+        LogGroup: !Ref PlanFnLogGroup
+      Environment:
+        Variables:
+          REQUESTS_TABLE: !Ref RequestsTableName
+          OFFERS_TABLE: !Ref OffersTableName
+          GROQ_API_KEY_PARAM_PATH: !Ref GroqApiKeyParamPath
+          GROQ_MODEL: !Ref GroqModel
+          OSRM_URL: !Ref OsrmUrl
+          AGENT_EVENTS_TABLE: !Ref AgentEventsTableName
+          WS_CONNECTIONS_TABLE: !Ref WsConnectionsTableName
+          WS_API_ENDPOINT: !Ref AgentsWsManagementEndpoint
+      Policies:
+        - Statement:
+            - Sid: PlanReadRequests
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Ref RequestsTableArn
+            - Sid: PlanScanOffers
+              Effect: Allow
+              Action:
+                - dynamodb:Scan
+              Resource: !Ref OffersTableArn
+            - Sid: PlanReadGroqKey
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqApiKeyParamPath}"
+            - Sid: BroadcasterAgentEvents
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !Ref AgentEventsTableArn
+            - Sid: BroadcasterWsConnectionsDelete
+              Effect: Allow
+              Action:
+                - dynamodb:DeleteItem
+              Resource: !Ref WsConnectionsTableArn
+            - Sid: BroadcasterWsConnectionsQueryRole
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub "${WsConnectionsTableArn}/index/role-index"
+            - Sid: BroadcasterManageAgentsWs
+              Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApiId}/${StageName}/*"
+
+  GateFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-gate-${StageName}
+      Handler: agents/gate_fn.handler
+      Timeout: 15
+      LoggingConfig:
+        LogGroup: !Ref GateFnLogGroup
+      Environment:
+        Variables:
+          PENDING_DECISIONS_TABLE: !Ref PendingDecisionsTableName
+          AGENT_EVENTS_TABLE: !Ref AgentEventsTableName
+          WS_CONNECTIONS_TABLE: !Ref WsConnectionsTableName
+          WS_API_ENDPOINT: !Ref AgentsWsManagementEndpoint
+      Policies:
+        - Statement:
+            - Sid: GateWritePendingDecision
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !Ref PendingDecisionsTableArn
+            - Sid: BroadcasterAgentEvents
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !Ref AgentEventsTableArn
+            - Sid: BroadcasterWsConnectionsDelete
+              Effect: Allow
+              Action:
+                - dynamodb:DeleteItem
+              Resource: !Ref WsConnectionsTableArn
+            - Sid: BroadcasterWsConnectionsQueryRole
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub "${WsConnectionsTableArn}/index/role-index"
+            - Sid: BroadcasterManageAgentsWs
+              Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApiId}/${StageName}/*"
+
+  CommitFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-commit-${StageName}
+      Handler: agents/commit_fn.handler
+      Timeout: 60
+      LoggingConfig:
+        LogGroup: !Ref CommitFnLogGroup
+      Environment:
+        Variables:
+          REQUESTS_TABLE: !Ref RequestsTableName
+          OFFERS_TABLE: !Ref OffersTableName
+          MATCHES_TABLE: !Ref MatchesTableName
+          OUTBOUND_SMS_TABLE: !Ref OutboundSmsTableName
+          GATEWAYS_TABLE: !Ref GatewaysTableName
+          SMS_REPLY_ROUTES_TABLE: !Ref SmsReplyRoutesTableName
+          AGENT_EVENTS_TABLE: !Ref AgentEventsTableName
+          WS_CONNECTIONS_TABLE: !Ref WsConnectionsTableName
+          WS_API_ENDPOINT: !Ref AgentsWsManagementEndpoint
+          GATEWAY_WS_MANAGEMENT_ENDPOINT: !Ref GatewayWsManagementEndpoint
+          REPLY_ENC_KEY_PARAM_PATH: !Ref ReplyEncKeyParamPath
+          GROQ_API_KEY_PARAM_PATH: !Ref GroqApiKeyParamPath
+          GROQ_MODEL: !Ref GroqModel
+      Policies:
+        - Statement:
+            - Sid: CommitRequestsTransact
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !Ref RequestsTableArn
+            - Sid: CommitOffersTransact
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !Ref OffersTableArn
+            - Sid: CommitMatchesTransact
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !Ref MatchesTableArn
+            - Sid: CommitOutboxQueue
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !Ref OutboundSmsTableArn
+            - Sid: CommitGatewaysLookup
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource: !Ref GatewaysTableArn
+            - Sid: CommitReplyRouteGetOnly
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Ref SmsReplyRoutesTableArn
+            - Sid: CommitReadReplyAndGroqKeys
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ReplyEncKeyParamPath}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqApiKeyParamPath}"
+            - Sid: BroadcasterAgentEvents
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !Ref AgentEventsTableArn
+            - Sid: BroadcasterWsConnectionsDelete
+              Effect: Allow
+              Action:
+                - dynamodb:DeleteItem
+              Resource: !Ref WsConnectionsTableArn
+            - Sid: BroadcasterWsConnectionsQueryRole
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub "${WsConnectionsTableArn}/index/role-index"
+            - Sid: ManageAgentsAndGatewayWs
+              Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource:
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApiId}/${StageName}/*"
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApiId}/${StageName}/*"
+
+  # ---------------------------------------------------------------------------
+  # Step Functions State Machine (STANDARD, waitForTaskToken admin gate)
+  # ---------------------------------------------------------------------------
+  PipelineStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub pact-v2-pipeline-${StageName}
+      Type: STANDARD
+      DefinitionUri: ../../services/pipeline/state_machine/pipeline.asl.json
+      DefinitionSubstitutions:
+        PlanFunctionArn: !GetAtt PlanFn.Arn
+        GateFunctionArn: !GetAtt GateFn.Arn
+        CommitFunctionArn: !GetAtt CommitFn.Arn
+      Logging:
+        Level: ERROR
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt PipelineStateMachineLogGroup.Arn
+      Policies:
+        - Statement:
+            - Sid: InvokePipelineStageLambdas
+              Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource:
+                - !GetAtt PlanFn.Arn
+                - !GetAtt GateFn.Arn
+                - !GetAtt CommitFn.Arn
+            - Sid: StateMachineCloudWatchLogDelivery
+              Effect: Allow
+              Action:
+                - logs:CreateLogDelivery
+                - logs:GetLogDelivery
+                - logs:UpdateLogDelivery
+                - logs:DeleteLogDelivery
+                - logs:ListLogDeliveries
+                - logs:PutResourcePolicy
+                - logs:DescribeResourcePolicies
+                - logs:DescribeLogGroups
+              Resource: "*"
+
+Outputs:
+  PipelineStateMachineArn:
+    Description: ARN of the PACT v2 pipeline Step Functions state machine
+    Value: !Ref PipelineStateMachine
+
+  IntakeFnArn:
+    Description: ARN of IntakeFn (A0/A1)
+    Value: !GetAtt IntakeFn.Arn
+
+  PlanFnArn:
+    Description: ARN of PlanFn (A2-A7)
+    Value: !GetAtt PlanFn.Arn
+
+  GateFnArn:
+    Description: ARN of GateFn (A8/A11)
+    Value: !GetAtt GateFn.Arn
+
+  CommitFnArn:
+    Description: ARN of CommitFn (A9/A10)
+    Value: !GetAtt CommitFn.Arn

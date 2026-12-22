@@ -74,7 +74,10 @@ def _enrich_match(match: dict[str, Any], requests_table: Any) -> dict[str, Any]:
             for field in ("situation", "urgency", "headcount_estimate", "lat", "lon", "exact_lat", "exact_lon"):
                 if field not in record and field in req:
                     record[field] = req[field]
-    return project_record(record, revealed=bool(match.get("revealed")))
+    projected = project_record(record, revealed=bool(match.get("revealed")))
+    if projected.get("status_seq") is None:
+        projected.pop("status_seq", None)
+    return projected
 
 
 def _handle_list_matches(event: dict[str, Any], req_id: str | None) -> dict[str, Any]:

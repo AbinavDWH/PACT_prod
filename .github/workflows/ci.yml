@@ -1,0 +1,172 @@
+# Path-filtered CI for PACT v2.
+# No AWS credentials are required for pull requests. If adding a manual deploy
+# workflow later, configure GitHub Secrets: AWS_DEPLOY_ROLE_ARN (OIDC recommended),
+# or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY + AWS_REGION (ap-south-1).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      gateway: ${{ steps.filter.outputs.gateway }}
+      pipeline: ${{ steps.filter.outputs.pipeline }}
+      infra: ${{ steps.filter.outputs.infra }}
+      android: ${{ steps.filter.outputs.android }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            gateway:
+              - 'services/gateway/**'
+              - 'shared/**'
+            pipeline:
+              - 'services/pipeline/**'
+              - 'shared/**'
+            infra:
+              - 'infra/**'
+              - 'shared/openapi_gateway.yaml'
+            android:
+              - 'android/**'
+            web:
+              - 'web/**'
+
+  gateway-tests:
+    needs: changes
+    if: needs.changes.outputs.gateway == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install gateway dev dependencies
+        working-directory: services/gateway
+        run: pip install -r requirements-dev.txt
+      - name: Run gateway unit tests
+        working-directory: services/gateway
+        run: pytest -v
+
+  pipeline-tests:
+    needs: changes
+    if: needs.changes.outputs.pipeline == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pipeline dev dependencies
+        working-directory: services/pipeline
+        run: pip install -r requirements-dev.txt
+      - name: Run pipeline unit tests
+        working-directory: services/pipeline
+        run: pytest -v tests
+
+  infra-validate:
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+      - name: Install PyYAML & cfn-lint
+        run: pip install pyyaml cfn-lint
+      - name: Validate SAM templates
+        working-directory: infra
+        run: |
+          sam validate --template-file template.yaml --region ap-south-1
+          sam validate --lint --template-file template.yaml --region ap-south-1
+          for f in stacks/*.yaml; do
+            sam validate --template-file "$f" --region ap-south-1
+            sam validate --lint --template-file "$f" --region ap-south-1
+          done
+      - name: Validate OpenAPI 3.1.0 $ref integrity
+        run: |
+          python3 - <<'PY'
+          import yaml
+          from pathlib import Path
+          spec = yaml.safe_load(Path("shared/openapi_gateway.yaml").read_text())
+          assert spec["openapi"] == "3.1.0"
+          def resolve(doc, ptr):
+              cur = doc
+              for part in ptr[2:].split("/"):
+                  cur = cur[part.replace("~1", "/").replace("~0", "~")]
+              return cur
+          def walk(obj):
+              if isinstance(obj, dict):
+                  if "$ref" in obj:
+                      resolve(spec, obj["$ref"])
+                  for v in obj.values():
+                      walk(v)
+              elif isinstance(obj, list):
+                  for i in obj:
+                      walk(i)
+          walk(spec)
+          print("OpenAPI 3.1.0 $refs valid")
+          PY
+
+  android-tests:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Android project presence
+        id: check
+        run: |
+          if [ -f android/gradlew ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "android/gradlew not present yet; skipping unit tests."
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.exists == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run Android unit tests
+        if: steps.check.outputs.exists == 'true'
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
+
+  web-build:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Web project presence
+        id: check
+        run: |
+          if [ -f web/package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "web/package.json not present yet; skipping web build."
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.exists == 'true'
+        with:
+          node-version: '20'
+      - name: Build web app
+        if: steps.check.outputs.exists == 'true'
+        working-directory: web
+        run: npm ci && npm run build

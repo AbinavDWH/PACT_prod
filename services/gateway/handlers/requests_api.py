@@ -64,13 +64,15 @@ def _find_match_summary(matches_table: Any, uid: str | None) -> dict[str, Any] |
     if not items:
         return None
     m = items[0]
-    return {
+    summary: dict[str, Any] = {
         "match_id": m.get("match_id"),
         "provider_id": m.get("provider_id"),
         "status": m.get("status"),
         "status_code": m.get("status_code"),
-        "status_seq": m.get("status_seq"),
     }
+    if m.get("status_seq") is not None:
+        summary["status_seq"] = m["status_seq"]
+    return summary
 
 
 def _handle_list_all(event: dict[str, Any], req_id: str | None) -> dict[str, Any]:

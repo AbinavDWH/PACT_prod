@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import uuid
 from decimal import Decimal
 from typing import Any
@@ -20,6 +21,7 @@ from lib.http_utils import (
     parse_json_body,
     utc_now_iso,
 )
+from lib.privacy_projection import normalize_phone, strip_raw_pii
 from lib.taxonomy import bitfield_to_base36, compute_resource_bitfield, resolve_resource_code
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,16 @@ logger.setLevel(logging.INFO)
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
+_COMPACT_ID_RE = re.compile(r"^[A-Z0-9_]{1,26}$")
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+_OFFER_PRIVATE_FIELDS = ("phone_e164", "contact_phone", "phone_hash")
+
+
+def _sanitize_offer(item: dict[str, Any]) -> dict[str, Any]:
+    cleaned = strip_raw_pii(item)
+    for field in _OFFER_PRIVATE_FIELDS:
+        cleaned.pop(field, None)
+    return cleaned
 
 
 def _get_offers_table() -> Any:
@@ -136,7 +148,7 @@ def _handle_list(event: dict[str, Any], req_id: str | None) -> dict[str, Any]:
     if avail_filter:
         items = [i for i in items if i.get("availability") == avail_filter]
 
-    return json_response(200, {"items": items[:limit], "next_cursor": None})
+    return json_response(200, {"items": [_sanitize_offer(i) for i in items[:limit]], "next_cursor": None})
 
 
 def _handle_upsert(event: dict[str, Any], req_id: str | None) -> dict[str, Any]:
@@ -152,8 +164,20 @@ def _handle_upsert(event: dict[str, Any], req_id: str | None) -> dict[str, Any]:
         if not isinstance(provider_id, str) or not provider_id.strip():
             raise ValueError("Missing required field 'provider_id'")
         provider_id = provider_id.strip()
+        if not _COMPACT_ID_RE.fullmatch(provider_id):
+            raise ValueError("Field 'provider_id' must match CompactId ^[A-Z0-9_]{1,26}$")
 
         require_org_scope(ctx, provider_id)
+
+        phone_e164: str | None = None
+        if body.get("phone_e164") is not None:
+            raw_phone = body["phone_e164"]
+            if not isinstance(raw_phone, str):
+                raise ValueError("Field 'phone_e164' must be a string")
+            normalized_phone = normalize_phone(raw_phone)
+            if not _E164_RE.fullmatch(normalized_phone):
+                raise ValueError("Field 'phone_e164' must be a valid E.164 phone number")
+            phone_e164 = normalized_phone
 
         org_type = body.get("org_type")
         if not isinstance(org_type, str) or not org_type.strip():
@@ -237,6 +261,9 @@ def _handle_upsert(event: dict[str, Any], req_id: str | None) -> dict[str, Any]:
     if lon is not None:
         update_parts.append("lon = :lon")
         expr_values[":lon"] = Decimal(str(lon))
+    if phone_e164 is not None:
+        update_parts.append("phone_e164 = :ph")
+        expr_values[":ph"] = phone_e164
 
     kwargs: dict[str, Any] = {
         "Key": {"offer_id": offer_id},
@@ -248,7 +275,7 @@ def _handle_upsert(event: dict[str, Any], req_id: str | None) -> dict[str, Any]:
         kwargs["ExpressionAttributeNames"] = expr_names
 
     updated = table.update_item(**kwargs).get("Attributes") or {}
-    return json_response(200 if existed else 201, updated)
+    return json_response(200 if existed else 201, _sanitize_offer(updated))
 
 
 def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:

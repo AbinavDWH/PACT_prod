@@ -22,6 +22,12 @@ from .privacy_projection import (
     project_record,
     strip_raw_pii,
 )
+from .reply_crypto import (
+    clear_reply_key_cache,
+    decrypt_reply_phone,
+    encrypt_reply_phone,
+    get_reply_enc_key,
+)
 
 __all__ = [
     "RAW_PHONE_FIELDS",
@@ -31,9 +37,13 @@ __all__ = [
     "authenticate_event",
     "clear_hmac_cache",
     "clear_jwks_cache",
+    "clear_reply_key_cache",
     "compute_sender_hash",
+    "decrypt_reply_phone",
+    "encrypt_reply_phone",
     "extract_token",
     "get_hmac_secret",
+    "get_reply_enc_key",
     "mask_coord",
     "mask_coordinates",
     "normalize_groups",

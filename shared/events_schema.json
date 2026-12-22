@@ -1,0 +1,1276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PACT v2 agent event",
+  "description": "Every event stored in agent_events and pushed on /ws/agents. The stored item also has a numeric expires_at for the 24 h TTL, which is not sent to clients. Events never carry phone numbers, sender hashes, raw frames or exact victim locations.",
+  "version": "2.0.0",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/run_started"
+    },
+    {
+      "$ref": "#/$defs/agent_entered"
+    },
+    {
+      "$ref": "#/$defs/agent_completed"
+    },
+    {
+      "$ref": "#/$defs/agent_token"
+    },
+    {
+      "$ref": "#/$defs/debate_turn"
+    },
+    {
+      "$ref": "#/$defs/options_proposed"
+    },
+    {
+      "$ref": "#/$defs/awaiting_admin"
+    },
+    {
+      "$ref": "#/$defs/replan_triggered"
+    },
+    {
+      "$ref": "#/$defs/decision_committed"
+    },
+    {
+      "$ref": "#/$defs/notify_sent"
+    },
+    {
+      "$ref": "#/$defs/match_status_updated"
+    },
+    {
+      "$ref": "#/$defs/run_completed"
+    }
+  ],
+  "$defs": {
+    "agent": {
+      "enum": [
+        "A0",
+        "A1",
+        "A2",
+        "A3",
+        "A4",
+        "A5",
+        "A6",
+        "A7",
+        "A8",
+        "A9",
+        "A10",
+        "A11"
+      ],
+      "description": "A0 Intake, A1 Dedupe, A2 Triage, A3 Geo, A4 Advocates, A5 Solver, A6 Arbiter, A7 Redactor, A8 Admin Gate, A9 Narrator, A10 Commit, A11 Replan"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9_]{1,26}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "description": "UTC, ISO 8601"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "description": "1 is the first plan; each replan adds 1, with at most 3 replans"
+    },
+    "option_id": {
+      "enum": [
+        "fastest",
+        "max_coverage",
+        "least_depleting"
+      ]
+    },
+    "resource_code": {
+      "enum": [
+        "F",
+        "W",
+        "M",
+        "T",
+        "B",
+        "H",
+        "X",
+        "V",
+        "P",
+        "I",
+        "D",
+        "E"
+      ]
+    },
+    "masked_location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lat",
+        "lon"
+      ],
+      "properties": {
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        }
+      },
+      "description": "Rounded to 2 decimals before sending. Never the exact victim position."
+    },
+    "allocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "resource",
+        "quantity"
+      ],
+      "properties": {
+        "provider_id": {
+          "$ref": "#/$defs/id"
+        },
+        "resource": {
+          "$ref": "#/$defs/resource_code"
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999
+        }
+      }
+    },
+    "option": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "option_id",
+        "allocations",
+        "coverage_ratio",
+        "eta_min"
+      ],
+      "properties": {
+        "option_id": {
+          "$ref": "#/$defs/option_id"
+        },
+        "allocations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/allocation"
+          }
+        },
+        "coverage_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "eta_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        }
+      }
+    },
+    "run_started": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A0"
+          ]
+        },
+        "type": {
+          "const": "run.started"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "uid",
+            "transport",
+            "situation",
+            "urgency",
+            "headcount_estimate",
+            "needs",
+            "location"
+          ],
+          "properties": {
+            "uid": {
+              "$ref": "#/$defs/id"
+            },
+            "transport": {
+              "enum": [
+                "http",
+                "sms"
+              ]
+            },
+            "situation": {
+              "enum": [
+                "general",
+                "flood",
+                "earthquake",
+                "building_collapse",
+                "fire",
+                "landslide",
+                "cyclone",
+                "medical_outbreak",
+                "infrastructure_outage",
+                "chemical_leak",
+                "tsunami",
+                "winter_storm"
+              ]
+            },
+            "urgency": {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ]
+            },
+            "headcount_estimate": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "needs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/resource_code"
+              },
+              "uniqueItems": true
+            },
+            "location": {
+              "$ref": "#/$defs/masked_location"
+            }
+          }
+        }
+      },
+      "description": "A new request passed intake and its pipeline run began.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 1,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A0",
+          "type": "run.started",
+          "payload": {
+            "uid": "7F3K",
+            "transport": "sms",
+            "situation": "flood",
+            "urgency": "critical",
+            "headcount_estimate": 3,
+            "needs": [
+              "W"
+            ],
+            "location": {
+              "lat": 13.08,
+              "lon": 80.27
+            }
+          }
+        }
+      ]
+    },
+    "agent_entered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "$ref": "#/$defs/agent"
+        },
+        "type": {
+          "const": "agent.entered"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempt"
+          ],
+          "properties": {
+            "attempt": {
+              "$ref": "#/$defs/attempt"
+            }
+          }
+        }
+      },
+      "description": "An agent stage started. Drives the A0-A11 rail.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 2,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A2",
+          "type": "agent.entered",
+          "payload": {
+            "attempt": 1
+          }
+        }
+      ]
+    },
+    "agent_completed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "$ref": "#/$defs/agent"
+        },
+        "type": {
+          "const": "agent.completed"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempt",
+            "summary",
+            "simulated"
+          ],
+          "properties": {
+            "attempt": {
+              "$ref": "#/$defs/attempt"
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "simulated": {
+              "type": "boolean",
+              "description": "True when a tool or LLM fallback supplied the result"
+            }
+          }
+        }
+      },
+      "description": "An agent stage finished.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 3,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A2",
+          "type": "agent.completed",
+          "payload": {
+            "attempt": 1,
+            "summary": "Priority P1, risk 8.5",
+            "simulated": false
+          }
+        }
+      ]
+    },
+    "agent_token": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A2",
+            "A4",
+            "A6",
+            "A9"
+          ]
+        },
+        "type": {
+          "const": "agent.token"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stream_id",
+            "text"
+          ],
+          "properties": {
+            "stream_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          }
+        }
+      },
+      "description": "A chunk of streamed LLM text. Concatenate chunks in seq order per stream_id.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 4,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A9",
+          "type": "agent.token",
+          "payload": {
+            "stream_id": "A2-1",
+            "text": "Water is rising "
+          }
+        }
+      ]
+    },
+    "debate_turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A4"
+          ]
+        },
+        "type": {
+          "const": "debate.turn"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempt",
+            "round",
+            "provider_id",
+            "text"
+          ],
+          "properties": {
+            "attempt": {
+              "$ref": "#/$defs/attempt"
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2
+            },
+            "provider_id": {
+              "$ref": "#/$defs/id"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          }
+        }
+      },
+      "description": "One provider advocate's turn.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 5,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A4",
+          "type": "debate.turn",
+          "payload": {
+            "attempt": 1,
+            "round": 1,
+            "provider_id": "NGO_TN_RED_CROSS",
+            "text": "We are 4 km away with water in stock."
+          }
+        }
+      ]
+    },
+    "options_proposed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A5"
+          ]
+        },
+        "type": {
+          "const": "options.proposed"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempt",
+            "options"
+          ],
+          "properties": {
+            "attempt": {
+              "$ref": "#/$defs/attempt"
+            },
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "items": {
+                "$ref": "#/$defs/option"
+              }
+            }
+          }
+        }
+      },
+      "description": "The solver's plans for this attempt.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 6,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A5",
+          "type": "options.proposed",
+          "payload": {
+            "attempt": 1,
+            "options": [
+              {
+                "option_id": "fastest",
+                "allocations": [
+                  {
+                    "provider_id": "NGO_TN_RED_CROSS",
+                    "resource": "W",
+                    "quantity": 6
+                  }
+                ],
+                "coverage_ratio": 1.0,
+                "eta_min": 36
+              },
+              {
+                "option_id": "max_coverage",
+                "allocations": [
+                  {
+                    "provider_id": "NGO_TN_RED_CROSS",
+                    "resource": "W",
+                    "quantity": 6
+                  }
+                ],
+                "coverage_ratio": 1.0,
+                "eta_min": 36
+              },
+              {
+                "option_id": "least_depleting",
+                "allocations": [
+                  {
+                    "provider_id": "NGO_TN_RED_CROSS",
+                    "resource": "W",
+                    "quantity": 6
+                  }
+                ],
+                "coverage_ratio": 1.0,
+                "eta_min": 36
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "awaiting_admin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A8"
+          ]
+        },
+        "type": {
+          "const": "awaiting_admin"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision_id",
+            "attempt",
+            "recommended_option_id",
+            "reasoning",
+            "autopilot",
+            "expires_at"
+          ],
+          "properties": {
+            "decision_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "attempt": {
+              "$ref": "#/$defs/attempt"
+            },
+            "recommended_option_id": {
+              "$ref": "#/$defs/option_id"
+            },
+            "reasoning": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "autopilot": {
+              "type": "boolean"
+            },
+            "expires_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When autopilot approves; null when autopilot is off"
+            }
+          }
+        }
+      },
+      "description": "The run is parked at the admin gate. Never include the Step Functions task token.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 7,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A8",
+          "type": "awaiting_admin",
+          "payload": {
+            "decision_id": "dec_01",
+            "attempt": 1,
+            "recommended_option_id": "fastest",
+            "reasoning": "P1 request, so the shortest ETA wins.",
+            "autopilot": true,
+            "expires_at": "2026-12-22T09:00:30Z"
+          }
+        }
+      ]
+    },
+    "replan_triggered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A11"
+          ]
+        },
+        "type": {
+          "const": "replan.triggered"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision_id",
+            "attempt",
+            "excluded_provider_ids",
+            "reason"
+          ],
+          "properties": {
+            "decision_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "attempt": {
+              "$ref": "#/$defs/attempt",
+              "description": "The new attempt number"
+            },
+            "excluded_provider_ids": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "uniqueItems": true
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          }
+        }
+      },
+      "description": "An admin rejected the plan and a new attempt begins.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 8,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A11",
+          "type": "replan.triggered",
+          "payload": {
+            "decision_id": "dec_01",
+            "attempt": 2,
+            "excluded_provider_ids": [
+              "NGO_TN_RED_CROSS"
+            ],
+            "reason": "Road to depot is closed"
+          }
+        }
+      ]
+    },
+    "decision_committed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A10"
+          ]
+        },
+        "type": {
+          "const": "decision.committed"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "match_id",
+            "uid",
+            "option_id",
+            "decided_by",
+            "allocations",
+            "eta_min",
+            "bulletin"
+          ],
+          "properties": {
+            "match_id": {
+              "$ref": "#/$defs/id"
+            },
+            "uid": {
+              "$ref": "#/$defs/id"
+            },
+            "option_id": {
+              "$ref": "#/$defs/option_id"
+            },
+            "decided_by": {
+              "enum": [
+                "admin",
+                "autopilot"
+              ]
+            },
+            "allocations": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/allocation"
+              }
+            },
+            "eta_min": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9999
+            },
+            "bulletin": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          }
+        }
+      },
+      "description": "Inventory was reserved and the match was saved.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 9,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A10",
+          "type": "decision.committed",
+          "payload": {
+            "match_id": "01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+            "uid": "7F3K",
+            "option_id": "fastest",
+            "decided_by": "autopilot",
+            "allocations": [
+              {
+                "provider_id": "NGO_TN_RED_CROSS",
+                "resource": "W",
+                "quantity": 6
+              }
+            ],
+            "eta_min": 36,
+            "bulletin": "6 water kits dispatched."
+          }
+        }
+      ]
+    },
+    "notify_sent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A1",
+            "A10"
+          ]
+        },
+        "type": {
+          "const": "notify.sent"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outbox_id",
+            "frame_type",
+            "match_id",
+            "recipient_id",
+            "delivery"
+          ],
+          "properties": {
+            "outbox_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "frame_type": {
+              "enum": [
+                "C",
+                "A"
+              ]
+            },
+            "match_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "recipient_id": {
+              "$ref": "#/$defs/id"
+            },
+            "delivery": {
+              "enum": [
+                "queued",
+                "pushed"
+              ]
+            }
+          }
+        }
+      },
+      "description": "An outbound SMS was queued or pushed. The raw frame is left out because A frames can hold an exact location.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 10,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A10",
+          "type": "notify.sent",
+          "payload": {
+            "outbox_id": "out_01",
+            "frame_type": "C",
+            "match_id": "01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+            "recipient_id": "7F3K",
+            "delivery": "pushed"
+          }
+        }
+      ]
+    },
+    "match_status_updated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "enum": [
+            "A0"
+          ]
+        },
+        "type": {
+          "const": "match.status_updated"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "match_id",
+            "status",
+            "previous_status",
+            "source"
+          ],
+          "properties": {
+            "match_id": {
+              "$ref": "#/$defs/id"
+            },
+            "status": {
+              "enum": [
+                "assigned",
+                "dispatched",
+                "in_transit",
+                "delivered",
+                "blocked",
+                "cancelled",
+                "self_resolved",
+                "still_waiting"
+              ]
+            },
+            "previous_status": {
+              "enum": [
+                "assigned",
+                "dispatched",
+                "in_transit",
+                "delivered",
+                "blocked",
+                "cancelled",
+                "self_resolved",
+                "still_waiting"
+              ]
+            },
+            "source": {
+              "enum": [
+                "sms",
+                "web",
+                "app"
+              ]
+            }
+          }
+        }
+      },
+      "description": "A provider or field user changed a match's delivery status. Uses the run_id that created the match.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 11,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A0",
+          "type": "match.status_updated",
+          "payload": {
+            "match_id": "01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+            "status": "in_transit",
+            "previous_status": "assigned",
+            "source": "sms"
+          }
+        }
+      ]
+    },
+    "run_completed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "run_id",
+        "seq",
+        "created_at",
+        "agent",
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "run_id": {
+          "$ref": "#/$defs/run_id"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "created_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "agent": {
+          "$ref": "#/$defs/agent"
+        },
+        "type": {
+          "const": "run.completed"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome",
+            "match_id",
+            "error"
+          ],
+          "properties": {
+            "outcome": {
+              "enum": [
+                "committed",
+                "rejected",
+                "no_match",
+                "failed"
+              ]
+            },
+            "match_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "description": "The run ended, successfully or not.",
+      "examples": [
+        {
+          "v": 2,
+          "run_id": "run_01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+          "seq": 12,
+          "created_at": "2026-12-22T09:00:00.000Z",
+          "agent": "A10",
+          "type": "run.completed",
+          "payload": {
+            "outcome": "committed",
+            "match_id": "01JFQ8Z6M3K9T2V7X4B5N6P8RD",
+            "error": null
+          }
+        }
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^run_[0-9A-Z]{26}$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Increases within one run_id, starting at 1. It is not global: replay needs run_id and since."
+    }
+  }
+}

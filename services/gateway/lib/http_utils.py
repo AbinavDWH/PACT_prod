@@ -192,6 +192,32 @@ def etag_matches(if_none_match: str | None, current_etag: str) -> bool:
     return False
 
 
+def encode_cursor(last_key: dict[str, Any] | None) -> str | None:
+    """Encode a DynamoDB LastEvaluatedKey dict into an opaque base64url token."""
+    if not last_key:
+        return None
+    raw = dumps_json(last_key, canonical=True).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_cursor(token: str | None) -> dict[str, Any] | None:
+    """Decode an opaque base64url JSON cursor into a DynamoDB ExclusiveStartKey."""
+    if token is None or token.strip() == "":
+        return None
+    cleaned = token.strip()
+    if len(cleaned) > 512:
+        raise ValueError("Query parameter 'cursor' exceeds maximum length")
+    padded = cleaned + "=" * (-len(cleaned) % 4)
+    try:
+        decoded_bytes = base64.urlsafe_b64decode(padded.encode("ascii"))
+        parsed = json.loads(decoded_bytes.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Invalid pagination cursor") from exc
+    if not isinstance(parsed, dict) or not parsed:
+        raise ValueError("Invalid pagination cursor")
+    return parsed
+
+
 def get_dynamodb_table(table_name: str) -> Any:
     """Instantiate a boto3 DynamoDB Table resource lazily."""
     import boto3

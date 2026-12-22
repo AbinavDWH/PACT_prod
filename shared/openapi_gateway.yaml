@@ -517,8 +517,16 @@ paths:
           schema:
             type: integer
             minimum: 1
-            maximum: 500
-            default: 100
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque base64url pagination cursor from a previous response
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
       responses:
         '200':
           description: Ordered list of agent events
@@ -718,6 +726,68 @@ paths:
               description: Caching directive for conditional ETag polling
               schema:
                 type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/admin/gateways:
+    get:
+      operationId: listAdminGateways
+      tags: [Admin]
+      summary: List volunteer SMS gateways for admin/dispatcher oversight
+      description: |
+        Returns non-sensitive volunteer gateway metadata and telemetry with
+        cursor pagination. Phone numbers, hashes, tokens, and WebSocket
+        connection IDs are never returned.
+      x-required-roles:
+        - admin
+        - dispatcher
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Optional status filter (`approved` aliases `active`; `offline` filters disconnected hosts)
+          schema:
+            type: string
+            enum:
+              - pending
+              - active
+              - approved
+              - suspended
+              - offline
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of gateways to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque base64url pagination cursor from a previous response
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+      responses:
+        '200':
+          description: Paginated list of non-sensitive volunteer gateways
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminGatewayListResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1964,6 +2034,81 @@ components:
         generated_at:
           $ref: '#/components/schemas/Timestamp'
 
+    AdminGatewaySummary:
+      type: object
+      additionalProperties: false
+      required:
+        - gateway_id
+        - uid
+        - region
+        - device_label
+        - gateway_status
+        - connection_state
+        - battery_pct
+        - inbound_count
+        - outbound_count
+        - failed_count
+        - created_at
+      properties:
+        gateway_id:
+          $ref: '#/components/schemas/CompactId'
+        uid:
+          $ref: '#/components/schemas/CompactId'
+        region:
+          $ref: '#/components/schemas/RegionKey'
+        device_label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        carrier:
+          type: ['string', 'null']
+          maxLength: 40
+        gateway_status:
+          $ref: '#/components/schemas/GatewayStatus'
+        connection_state:
+          $ref: '#/components/schemas/GatewayConnectionState'
+        battery_pct:
+          type: ['integer', 'null']
+          minimum: 0
+          maximum: 100
+        inbound_count:
+          type: integer
+          minimum: 0
+        outbound_count:
+          type: integer
+          minimum: 0
+        failed_count:
+          type: integer
+          minimum: 0
+        last_ping_at:
+          anyOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+        reason:
+          type: ['string', 'null']
+          maxLength: 500
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          anyOf:
+            - $ref: '#/components/schemas/Timestamp'
+            - type: 'null'
+
+    AdminGatewayListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, count, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminGatewaySummary'
+        count:
+          type: integer
+          minimum: 0
+        next_cursor:
+          type: ['string', 'null']
+
     ModerateGatewayStatusRequest:
       type: object
       additionalProperties: false
@@ -2144,12 +2289,14 @@ components:
     EventListResponse:
       type: object
       additionalProperties: false
-      required: [items]
+      required: [items, next_cursor]
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/AgentEvent'
+        next_cursor:
+          type: ['string', 'null']
 
     AgentEvent:
       description: Every event stored in `agent_events` and pushed on `/ws/agents`.

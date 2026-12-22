@@ -445,6 +445,12 @@ Resources:
       LogGroupName: !Sub /aws/lambda/pact-v2-gateway-admin-status-${StageName}
       RetentionInDays: 7
 
+  GatewayAdminListLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-gateway-admin-list-${StageName}
+      RetentionInDays: 7
+
   WsConnectLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -646,6 +652,35 @@ Resources:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/admin/gateways/{id}/status
             Method: POST
+
+  GatewayAdminListFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-gateway-admin-list-${StageName}
+      Handler: handlers/gateway_admin_list.handler
+      LoggingConfig:
+        LogGroup: !Ref GatewayAdminListLogGroup
+      Policies:
+        - Statement:
+            - Sid: GatewaysAdminListScan
+              Effect: Allow
+              Action:
+                - dynamodb:Scan
+              Resource:
+                - !Ref GatewaysTableArn
+            - Sid: GatewaysAdminListQueryStatusIndex
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${GatewaysTableArn}/index/gateway-status-index"
+      Events:
+        ListAdminGateways:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/admin/gateways
+            Method: GET
 
   WsConnectFn:
     Type: AWS::Serverless::Function
@@ -1265,6 +1300,10 @@ Outputs:
   GatewayAdminStatusFnArn:
     Description: ARN of GatewayAdminStatusFn
     Value: !GetAtt GatewayAdminStatusFn.Arn
+
+  GatewayAdminListFnArn:
+    Description: ARN of GatewayAdminListFn
+    Value: !GetAtt GatewayAdminListFn.Arn
 
   WsConnectFnArn:
     Description: ARN of WsConnectFn

@@ -3,11 +3,16 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-      Only INTERNET is declared at this stage. SMS, location and foreground-service
-      permissions are added by the tasks that need them (ABE-05/06/07/10/11) and are
-      requested at the moment of use, never as a launch-time permission dump.
+      Dangerous permissions (SMS, location) are requested at the moment of use, never as a
+      launch-time permission dump. Each one is added by the task that needs it.
     -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- ABE-05: offline SOS fallback to volunteer relays. Requested in context (field screen), never at launch. -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <!-- Tablets without a SIM can still report over HTTPS. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
         android:name=".PactApplication"

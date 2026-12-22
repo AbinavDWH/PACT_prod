@@ -1,0 +1,284 @@
+{
+  "Comment": "PACT v2 run: plan, admin gate with autopilot, commit, and up to 3 replans. Started by intake_fn with {run_id, request_id, attempt: 1}.",
+  "StartAt": "Settings",
+  "TimeoutSeconds": 3600,
+  "States": {
+    "Settings": {
+      "Type": "Pass",
+      "Comment": "How long an admin has before autopilot approves the recommended plan",
+      "Result": 120,
+      "ResultPath": "$.gate_seconds",
+      "Next": "Plan"
+    },
+    "Plan": {
+      "Type": "Task",
+      "Comment": "A2 to A7",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PlanFunctionArn}",
+        "Payload.$": "$"
+      },
+      "OutputPath": "$.Payload",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "Report Failure"
+        }
+      ],
+      "Next": "Any Plan?"
+    },
+    "Any Plan?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.outcome",
+          "StringEquals": "planned",
+          "Next": "Wait For Admin"
+        }
+      ],
+      "Default": "Done"
+    },
+    "Wait For Admin": {
+      "Type": "Task",
+      "Comment": "A8. A retry of States.Timeout would restart the wait instead of letting autopilot act.",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${GateFunctionArn}",
+        "Payload": {
+          "step": "park",
+          "state.$": "$",
+          "task_token.$": "$$.Task.Token"
+        }
+      },
+      "TimeoutSecondsPath": "$.gate_seconds",
+      "ResultPath": "$.decision",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "MaxAttempts": 0
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "ResultPath": "$.timeout",
+          "Next": "Autopilot"
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "Report Failure"
+        }
+      ],
+      "Next": "Decision"
+    },
+    "Autopilot": {
+      "Type": "Pass",
+      "Result": {
+        "action": "autopilot"
+      },
+      "ResultPath": "$.decision",
+      "Next": "Commit"
+    },
+    "Decision": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.decision.action",
+          "StringEquals": "reject",
+          "Next": "Attempts Left?"
+        }
+      ],
+      "Default": "Commit"
+    },
+    "Commit": {
+      "Type": "Task",
+      "Comment": "A9 and A10. Safe to retry.",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CommitFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$.commit",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "Report Failure"
+        }
+      ],
+      "Next": "Committed?"
+    },
+    "Committed?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.commit.Payload.outcome",
+          "StringEquals": "committed",
+          "Next": "Done"
+        }
+      ],
+      "Default": "Attempts Left?"
+    },
+    "Attempts Left?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.attempt",
+          "NumericLessThan": 4,
+          "Next": "Replan"
+        }
+      ],
+      "Default": "Report Rejected"
+    },
+    "Replan": {
+      "Type": "Task",
+      "Comment": "A11",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${GateFunctionArn}",
+        "Payload": {
+          "step": "replan",
+          "state.$": "$"
+        }
+      },
+      "OutputPath": "$.Payload",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "Report Failure"
+        }
+      ],
+      "Next": "Plan"
+    },
+    "Report Rejected": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${GateFunctionArn}",
+        "Payload": {
+          "step": "finish",
+          "state.$": "$",
+          "outcome": "rejected"
+        }
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "Report Failure"
+        }
+      ],
+      "Next": "Done"
+    },
+    "Report Failure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${GateFunctionArn}",
+        "Payload": {
+          "step": "finish",
+          "state.$": "$",
+          "outcome": "failed"
+        }
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Failed"
+        }
+      ],
+      "Next": "Failed"
+    },
+    "Done": {
+      "Type": "Succeed"
+    },
+    "Failed": {
+      "Type": "Fail",
+      "Error": "PipelineFailed",
+      "Cause": "See the failed step in this execution"
+    }
+  }
+}

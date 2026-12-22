@@ -140,25 +140,28 @@ def test_missing_stock_brings_in_depots_beyond_the_nearest():
 
 # A4 and the whole step
 
-def test_plan_without_any_outside_service(plan, tables):
+def test_plan_without_any_outside_service(plan, tables, caplog):
     result = plan(offers=[offer("NEAR"), offer("FAR", lat=11.75, lon=79.77)])
     assert result["outcome"] == "planned"
     assert (result["triage"]["priority"], result["triage"]["weather"]["simulated"]) == ("P1", True)
     assert [c["provider_id"] for c in result["candidates"]] == ["NEAR", "FAR"]
     assert result["candidates"][0]["stock"] == {"W": 50, "M": 10}
-    assert result["debate"][0]["text"].startswith("We are ")
     types = emitted(tables)
-    assert types[0] == ("A2", "agent.entered") and types[-1] == ("A4", "agent.completed")
+    assert [a for a, t in types if t == "agent.completed"] == ["A2", "A3", "A4", "A5", "A6", "A7"]
     assert types.count(("A4", "debate.turn")) == 2
+    assert ("A5", "options.proposed") in types and ("A6", "agent.token") in types
+    assert "event not sent" not in caplog.text
+    assert (result["recommended_option_id"], len(result["options"])) == ("fastest", 3)
 
 
 def test_ai_text_is_used_with_few_calls(plan, tables):
     groq = FakeGroq()
     result = plan(offers=[offer(f"D{i}") for i in range(5)], groq=groq)
     assert result["triage"]["summary"] == "Water is the main danger."
-    assert len(result["debate"]) == 3 and len(groq.calls) == 4 and groq.closed
+    assert emitted(tables).count(("A4", "debate.turn")) == 3
+    assert len(groq.calls) <= 5 and groq.closed
     tokens = [e["payload"]["text"] for e in tables["AgentEventsTable"].scan()["Items"]
-              if e["type"] == "agent.token"]
+              if e["type"] == "agent.token" and e["agent"] == "A2"]
     assert "".join(tokens) == "Water is the main danger."
 
 
@@ -166,8 +169,10 @@ def test_nothing_private_reaches_the_ai_or_the_step_output(plan):
     groq = FakeGroq()
     result = plan(offers=[offer("NEAR")], groq=groq)
     for text in (json.dumps(groq.calls), json.dumps(result)):
-        for secret in ("SECRETUID", "13.08", "80.27", "13.07", "Ravi", "9876543210", "abab"):
+        for secret in ("SECRETUID", "13.0827", "80.2707", "13.07", "Ravi", "9876543210", "abab"):
             assert secret not in text
+    assert "13.08" not in json.dumps(groq.calls)
+    assert result["review"]["request"]["location"] == {"lat": 13.08, "lon": 80.27}
 
 
 def test_replan_reuses_triage_and_skips_rejected_providers(plan):

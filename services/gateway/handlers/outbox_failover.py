@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 TERMINAL_STATUSES = frozenset({"sent", "delivered", "failed_permanent"})
-DEFAULT_MAX_ATTEMPTS = 3
+DEFAULT_MAX_ATTEMPTS = 6
 DEFAULT_STALE_SECONDS = 900
 PUSH_TTL_SECONDS = 300
 
@@ -188,6 +188,53 @@ def _mark_gateway_offline_conditional(gateways_table: Any, gateway_id: str, conn
             raise
 
 
+def _record_no_healthy_gateway(
+    outbox_table: Any,
+    outbox_id: str,
+    current_attempts: int,
+    max_attempts: int,
+    now_iso: str,
+) -> dict[str, Any]:
+    """Increment attempts and either schedule another retry (resetting tried list) or fail permanently."""
+    next_attempts = current_attempts + 1
+    if next_attempts >= max_attempts:
+        outbox_table.update_item(
+            Key={"outbox_id": outbox_id},
+            UpdateExpression="SET #st = :perm, attempts = :att, updated_at = :now",
+            ExpressionAttributeNames={"#st": "status"},
+            ExpressionAttributeValues={
+                ":perm": "failed_permanent",
+                ":att": next_attempts,
+                ":now": now_iso,
+            },
+        )
+        return {
+            "action": "failed_permanent",
+            "outbox_id": outbox_id,
+            "attempts": next_attempts,
+        }
+
+    # Reset tried_gateway_ids so a volunteer who reconnects before the next scheduled retry is eligible.
+    outbox_table.update_item(
+        Key={"outbox_id": outbox_id},
+        UpdateExpression=(
+            "SET #st = :retry, attempts = :att, tried_gateway_ids = :empty, updated_at = :now"
+        ),
+        ExpressionAttributeNames={"#st": "status"},
+        ExpressionAttributeValues={
+            ":retry": "pending_retry",
+            ":att": next_attempts,
+            ":empty": [],
+            ":now": now_iso,
+        },
+    )
+    return {
+        "action": "no_healthy_gateway",
+        "outbox_id": outbox_id,
+        "attempts": next_attempts,
+    }
+
+
 def _process_single(outbox_id: str) -> dict[str, Any]:
     outbox_table = _get_outbox_table()
     resp = outbox_table.get_item(Key={"outbox_id": outbox_id})
@@ -228,17 +275,9 @@ def _process_single(outbox_id: str) -> dict[str, Any]:
     )
 
     if not candidates:
-        outbox_table.update_item(
-            Key={"outbox_id": outbox_id},
-            UpdateExpression="SET #st = :retry, tried_gateway_ids = :tried, updated_at = :now",
-            ExpressionAttributeNames={"#st": "status"},
-            ExpressionAttributeValues={
-                ":retry": "pending_retry",
-                ":tried": tried,
-                ":now": now_iso,
-            },
+        return _record_no_healthy_gateway(
+            outbox_table, outbox_id, attempts, max_attempts, now_iso
         )
-        return {"action": "no_healthy_gateway", "outbox_id": outbox_id}
 
     recipient_phone = _resolve_recipient_phone(item)
     if not recipient_phone:
@@ -303,17 +342,9 @@ def _process_single(outbox_id: str) -> dict[str, Any]:
         )
         return {"action": "reassigned", "outbox_id": outbox_id, "gateway_id": gw_id}
 
-    outbox_table.update_item(
-        Key={"outbox_id": outbox_id},
-        UpdateExpression="SET #st = :retry, tried_gateway_ids = :tried, updated_at = :now",
-        ExpressionAttributeNames={"#st": "status"},
-        ExpressionAttributeValues={
-            ":retry": "pending_retry",
-            ":tried": tried,
-            ":now": now_iso,
-        },
+    return _record_no_healthy_gateway(
+        outbox_table, outbox_id, attempts, max_attempts, now_iso
     )
-    return {"action": "no_healthy_gateway", "outbox_id": outbox_id}
 
 
 def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:

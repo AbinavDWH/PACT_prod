@@ -11,6 +11,6 @@ parallel = true
 [default.deploy.parameters]
 resolve_s3 = true
 s3_prefix = "pact-v2-staging"
-capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
+capabilities = "CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND"
 confirm_changeset = true
 parameter_overrides = "StageName=staging AlertEmail=ans.offical.net@gmail.com"

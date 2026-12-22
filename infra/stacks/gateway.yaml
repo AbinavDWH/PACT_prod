@@ -897,7 +897,7 @@ Resources:
           SMS_REPLY_ROUTES_TABLE: !Ref SmsReplyRoutesTableName
           REPLY_ENC_KEY_PARAM_PATH: !Ref ReplyEncKeyParamPath
           GATEWAY_STALE_SECONDS: "900"
-          MAX_OUTBOX_ATTEMPTS: "3"
+          MAX_OUTBOX_ATTEMPTS: "6"
       Policies:
         - Statement:
             - Sid: OutboxFailoverOutboxReadWrite
@@ -982,6 +982,7 @@ Resources:
         Variables:
           OUTBOX_FAILOVER_FN_ARN: !GetAtt OutboxFailoverFn.Arn
           OUTBOX_SCHEDULER_ROLE_ARN: !GetAtt OutboxSchedulerRole.Arn
+          MAX_OUTBOX_ATTEMPTS: "6"
       Policies:
         - Statement:
             - Sid: OutboxWatchdogStreamRead

@@ -1,0 +1,653 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: PACT v2 gateway stack (HTTP API, WebSocket APIs, ARM64 Python 3.12 Lambdas, 7-day logs, NO VPC)
+
+Parameters:
+  StageName:
+    Type: String
+    AllowedValues:
+      - staging
+      - prod
+    Default: staging
+    Description: Deployment stage name.
+
+  AllowedOrigins:
+    Type: String
+    Description: Comma-delimited CORS origins (CloudFront origin; localhost:5173 only on staging).
+
+  UserPoolId:
+    Type: String
+    Description: Cognito User Pool ID from CoreStack.
+
+  UserPoolClientId:
+    Type: String
+    Description: Cognito User Pool App Client ID from CoreStack.
+
+  HmacSecretParamPath:
+    Type: String
+    Description: SSM Parameter Store path for the HMAC signing secret.
+
+  RequestsTableName:
+    Type: String
+  RequestsTableArn:
+    Type: String
+
+  OffersTableName:
+    Type: String
+  OffersTableArn:
+    Type: String
+
+  MatchesTableName:
+    Type: String
+  MatchesTableArn:
+    Type: String
+
+  GatewaysTableName:
+    Type: String
+  GatewaysTableArn:
+    Type: String
+
+  OutboundSmsTableName:
+    Type: String
+  OutboundSmsTableArn:
+    Type: String
+
+  WsConnectionsTableName:
+    Type: String
+  WsConnectionsTableArn:
+    Type: String
+
+  AgentEventsTableName:
+    Type: String
+  AgentEventsTableArn:
+    Type: String
+
+  PendingDecisionsTableName:
+    Type: String
+  PendingDecisionsTableArn:
+    Type: String
+
+  SmsDedupeTableName:
+    Type: String
+  SmsDedupeTableArn:
+    Type: String
+
+  AdminActionsTableName:
+    Type: String
+  AdminActionsTableArn:
+    Type: String
+
+  PipelineStateMachineArn:
+    Type: String
+    Default: ""
+    Description: Optional Step Functions state machine ARN (populated in ABI-10).
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - arm64
+    MemorySize: 256
+    Timeout: 15
+    CodeUri: ../../services/gateway/
+    Environment:
+      Variables:
+        STAGE_NAME: !Ref StageName
+        COGNITO_USER_POOL_ID: !Ref UserPoolId
+        COGNITO_CLIENT_ID: !Ref UserPoolClientId
+        HMAC_SECRET_PARAM_PATH: !Ref HmacSecretParamPath
+        PIPELINE_STATE_MACHINE_ARN: !Ref PipelineStateMachineArn
+        REQUESTS_TABLE: !Ref RequestsTableName
+        OFFERS_TABLE: !Ref OffersTableName
+        MATCHES_TABLE: !Ref MatchesTableName
+        GATEWAYS_TABLE: !Ref GatewaysTableName
+        OUTBOUND_SMS_TABLE: !Ref OutboundSmsTableName
+        WS_CONNECTIONS_TABLE: !Ref WsConnectionsTableName
+        AGENT_EVENTS_TABLE: !Ref AgentEventsTableName
+        PENDING_DECISIONS_TABLE: !Ref PendingDecisionsTableName
+        SMS_DEDUPE_TABLE: !Ref SmsDedupeTableName
+        ADMIN_ACTIONS_TABLE: !Ref AdminActionsTableName
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # HTTP API (Cognito JWT default authorizer, strict non-wildcard CORS)
+  # ---------------------------------------------------------------------------
+  GatewayHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins: !Split
+          - ","
+          - !Ref AllowedOrigins
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - If-None-Match
+        ExposeHeaders:
+          - ETag
+      Auth:
+        DefaultAuthorizer: CognitoJwtAuthorizer
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: "$request.header.Authorization"
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPoolId}"
+              audience:
+                - !Ref UserPoolClientId
+
+  # ---------------------------------------------------------------------------
+  # WebSocket API #1: /ws/agents (admin / dispatcher)
+  # ---------------------------------------------------------------------------
+  AgentsWsApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub pact-v2-ws-agents-${StageName}
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: $request.body.action
+      Description: PACT v2 agent event stream WebSocket API (admin/dispatcher)
+
+  AgentsWsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsAgentsFn.Arn}/invocations"
+
+  AgentsWsConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      RouteKey: $connect
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${AgentsWsIntegration}"
+
+  AgentsWsDisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      RouteKey: $disconnect
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${AgentsWsIntegration}"
+
+  AgentsWsPingRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      RouteKey: ping
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${AgentsWsIntegration}"
+
+  AgentsWsDefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      RouteKey: $default
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${AgentsWsIntegration}"
+
+  AgentsWsDeployment:
+    Type: AWS::ApiGatewayV2::Deployment
+    DependsOn:
+      - AgentsWsConnectRoute
+      - AgentsWsDisconnectRoute
+      - AgentsWsPingRoute
+      - AgentsWsDefaultRoute
+    Properties:
+      ApiId: !Ref AgentsWsApi
+
+  AgentsWsStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref AgentsWsApi
+      StageName: !Ref StageName
+      DeploymentId: !Ref AgentsWsDeployment
+
+  WsAgentsInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsAgentsFn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApi}/*"
+
+  # ---------------------------------------------------------------------------
+  # WebSocket API #2: /ws/gateway (volunteer_gw)
+  # ---------------------------------------------------------------------------
+  GatewayWsApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub pact-v2-ws-gateway-${StageName}
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: $request.body.action
+      Description: PACT v2 volunteer SMS gateway control WebSocket API
+
+  GatewayWsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsGatewayFn.Arn}/invocations"
+
+  GatewayWsConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      RouteKey: $connect
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${GatewayWsIntegration}"
+
+  GatewayWsDisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      RouteKey: $disconnect
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${GatewayWsIntegration}"
+
+  GatewayWsPingRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      RouteKey: ping
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${GatewayWsIntegration}"
+
+  GatewayWsOutboxAckRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      RouteKey: outbox_ack
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${GatewayWsIntegration}"
+
+  GatewayWsDefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      RouteKey: $default
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${GatewayWsIntegration}"
+
+  GatewayWsDeployment:
+    Type: AWS::ApiGatewayV2::Deployment
+    DependsOn:
+      - GatewayWsConnectRoute
+      - GatewayWsDisconnectRoute
+      - GatewayWsPingRoute
+      - GatewayWsOutboxAckRoute
+      - GatewayWsDefaultRoute
+    Properties:
+      ApiId: !Ref GatewayWsApi
+
+  GatewayWsStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref GatewayWsApi
+      StageName: !Ref StageName
+      DeploymentId: !Ref GatewayWsDeployment
+
+  WsGatewayInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsGatewayFn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/*"
+
+  # ---------------------------------------------------------------------------
+  # CloudWatch Log Groups (strict 7-day retention)
+  # ---------------------------------------------------------------------------
+  GatewayControlLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-gateway-control-${StageName}
+      RetentionInDays: 7
+
+  WsAgentsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-ws-agents-${StageName}
+      RetentionInDays: 7
+
+  WsGatewayLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-ws-gateway-${StageName}
+      RetentionInDays: 7
+
+  SmsInboundLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-sms-inbound-${StageName}
+      RetentionInDays: 7
+
+  ReadAdminApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-read-admin-${StageName}
+      RetentionInDays: 7
+
+  # ---------------------------------------------------------------------------
+  # Lambda Functions (ARM64 Python 3.12, NO VPC)
+  # ---------------------------------------------------------------------------
+  GatewayControlFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-gateway-control-${StageName}
+      Handler: handlers/gateways.handler
+      LoggingConfig:
+        LogGroup: !Ref GatewayControlLogGroup
+      Policies:
+        - Statement:
+            - Sid: GatewaysAndConnectionsCrud
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+              Resource:
+                - !Ref GatewaysTableArn
+                - !Sub "${GatewaysTableArn}/index/*"
+                - !Ref WsConnectionsTableArn
+                - !Sub "${WsConnectionsTableArn}/index/*"
+      Events:
+        RegisterGateway:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/gateways/register
+            Method: POST
+        GetMyGateway:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/gateways/me
+            Method: GET
+        ListActiveGateways:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/gateways/active
+            Method: GET
+        ModerateGatewayStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/admin/gateways/{id}/status
+            Method: POST
+
+  WsAgentsFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-ws-agents-${StageName}
+      Handler: handlers/ws_agents.handler
+      LoggingConfig:
+        LogGroup: !Ref WsAgentsLogGroup
+      Environment:
+        Variables:
+          AGENTS_WS_MANAGEMENT_ENDPOINT: !Sub "https://${AgentsWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+      Policies:
+        - Statement:
+            - Sid: WsConnectionsCrud
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+              Resource:
+                - !Ref WsConnectionsTableArn
+                - !Sub "${WsConnectionsTableArn}/index/*"
+            - Sid: ManageAgentsWsConnections
+              Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource:
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AgentsWsApi}/${StageName}/*"
+
+  WsGatewayFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-ws-gateway-${StageName}
+      Handler: handlers/ws_gateway.handler
+      LoggingConfig:
+        LogGroup: !Ref WsGatewayLogGroup
+      Environment:
+        Variables:
+          GATEWAY_WS_MANAGEMENT_ENDPOINT: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+      Policies:
+        - Statement:
+            - Sid: WsGatewayTablesCrud
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+              Resource:
+                - !Ref WsConnectionsTableArn
+                - !Sub "${WsConnectionsTableArn}/index/*"
+                - !Ref GatewaysTableArn
+                - !Sub "${GatewaysTableArn}/index/*"
+                - !Ref OutboundSmsTableArn
+                - !Sub "${OutboundSmsTableArn}/index/*"
+            - Sid: ManageGatewayWsConnections
+              Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource:
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/${StageName}/*"
+      Events:
+        AckGatewayOutbox:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/gateways/me/outbox/{id}/ack
+            Method: POST
+
+  SmsInboundFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-sms-inbound-${StageName}
+      Handler: handlers/sms_inbound.handler
+      LoggingConfig:
+        LogGroup: !Ref SmsInboundLogGroup
+      Environment:
+        Variables:
+          GATEWAY_WS_MANAGEMENT_ENDPOINT: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+      Policies:
+        - Statement:
+            - Sid: SmsInboundTablesCrud
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+              Resource:
+                - !Ref GatewaysTableArn
+                - !Sub "${GatewaysTableArn}/index/*"
+                - !Ref RequestsTableArn
+                - !Sub "${RequestsTableArn}/index/*"
+                - !Ref SmsDedupeTableArn
+                - !Ref OutboundSmsTableArn
+                - !Sub "${OutboundSmsTableArn}/index/*"
+                - !Ref WsConnectionsTableArn
+                - !Sub "${WsConnectionsTableArn}/index/*"
+            - Sid: ReadHmacSecret
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HmacSecretParamPath}"
+            - Sid: ManageGatewayWsConnections
+              Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource:
+                - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/${StageName}/*"
+            - Sid: StartPipelineExecution
+              Effect: Allow
+              Action:
+                - states:StartExecution
+              Resource:
+                - !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:pact-v2-pipeline-${StageName}"
+      Events:
+        IngestInboundSms:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/sms/inbound
+            Method: POST
+        CreateNeed:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/needs
+            Method: POST
+
+  ReadAdminApiFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-read-admin-${StageName}
+      Handler: handlers/read_admin.handler
+      LoggingConfig:
+        LogGroup: !Ref ReadAdminApiLogGroup
+      Policies:
+        - Statement:
+            - Sid: ReadAdminTablesCrud
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+                - dynamodb:BatchGetItem
+              Resource:
+                - !Ref RequestsTableArn
+                - !Sub "${RequestsTableArn}/index/*"
+                - !Ref OffersTableArn
+                - !Sub "${OffersTableArn}/index/*"
+                - !Ref MatchesTableArn
+                - !Sub "${MatchesTableArn}/index/*"
+                - !Ref AgentEventsTableArn
+                - !Ref PendingDecisionsTableArn
+                - !Ref AdminActionsTableArn
+                - !Sub "${AdminActionsTableArn}/index/*"
+            - Sid: ReadHmacSecret
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HmacSecretParamPath}"
+            - Sid: ResumeAdminGateTaskToken
+              Effect: Allow
+              Action:
+                - states:SendTaskSuccess
+                - states:SendTaskFailure
+              # Step Functions SendTaskSuccess/SendTaskFailure require '*' resource scope.
+              Resource: "*"
+      Events:
+        ListRequests:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/requests
+            Method: GET
+        ListRequestsByOrg:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/requests/by-org/{org}
+            Method: GET
+        ListOffers:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/offers
+            Method: GET
+        UpsertOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/offers
+            Method: POST
+        ListMatches:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/matches
+            Method: GET
+        RevealMatchLocation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/matches/{id}/reveal
+            Method: POST
+        UpdateMatchStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/matches/{id}/status
+            Method: POST
+        ListEvents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/events
+            Method: GET
+        SubmitAdminDecisionAction:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GatewayHttpApi
+            Path: /api/v1/admin/decisions/{id}/action
+            Method: POST
+
+Outputs:
+  HttpApiUrl:
+    Description: Invoke URL for the PACT v2 HTTP API
+    Value: !Sub "https://${GatewayHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+
+  AgentsWsUrl:
+    Description: WebSocket URL for /ws/agents (admin/dispatcher)
+    Value: !Sub "wss://${AgentsWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+
+  AgentsWsManagementEndpoint:
+    Description: ApiGatewayManagementApi endpoint for AgentsWsApi
+    Value: !Sub "https://${AgentsWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+
+  GatewayWsUrl:
+    Description: WebSocket URL for /ws/gateway (volunteer_gw)
+    Value: !Sub "wss://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+
+  GatewayWsManagementEndpoint:
+    Description: ApiGatewayManagementApi endpoint for GatewayWsApi
+    Value: !Sub "https://${GatewayWsApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"
+
+  GatewayControlFnArn:
+    Description: ARN of GatewayControlFn
+    Value: !GetAtt GatewayControlFn.Arn
+
+  WsAgentsFnArn:
+    Description: ARN of WsAgentsFn
+    Value: !GetAtt WsAgentsFn.Arn
+
+  WsGatewayFnArn:
+    Description: ARN of WsGatewayFn
+    Value: !GetAtt WsGatewayFn.Arn
+
+  SmsInboundFnArn:
+    Description: ARN of SmsInboundFn
+    Value: !GetAtt SmsInboundFn.Arn
+
+  ReadAdminApiFnArn:
+    Description: ARN of ReadAdminApiFn
+    Value: !GetAtt ReadAdminApiFn.Arn

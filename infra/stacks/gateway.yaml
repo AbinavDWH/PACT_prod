@@ -481,10 +481,34 @@ Resources:
       LogGroupName: !Sub /aws/lambda/pact-v2-outbox-failover-${StageName}
       RetentionInDays: 7
 
-  ReadAdminApiLogGroup:
+  RequestsApiLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/pact-v2-read-admin-${StageName}
+      LogGroupName: !Sub /aws/lambda/pact-v2-requests-api-${StageName}
+      RetentionInDays: 7
+
+  OffersApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-offers-api-${StageName}
+      RetentionInDays: 7
+
+  MatchesApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-matches-api-${StageName}
+      RetentionInDays: 7
+
+  EventsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-events-api-${StageName}
+      RetentionInDays: 7
+
+  AdminDecisionsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/pact-v2-admin-decisions-${StageName}
       RetentionInDays: 7
 
   # ---------------------------------------------------------------------------
@@ -918,47 +942,32 @@ Resources:
               Resource:
                 - !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${GatewayWsApi}/${StageName}/*"
 
-  ReadAdminApiFn:
+  RequestsApiFn:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub pact-v2-read-admin-${StageName}
-      Handler: handlers/read_admin.handler
+      FunctionName: !Sub pact-v2-requests-api-${StageName}
+      Handler: handlers/requests_api.handler
       LoggingConfig:
-        LogGroup: !Ref ReadAdminApiLogGroup
+        LogGroup: !Ref RequestsApiLogGroup
       Policies:
         - Statement:
-            - Sid: ReadAdminTablesCrud
+            - Sid: RequestsReadOnly
               Effect: Allow
               Action:
                 - dynamodb:GetItem
-                - dynamodb:PutItem
-                - dynamodb:UpdateItem
                 - dynamodb:Query
-                - dynamodb:BatchGetItem
+                - dynamodb:Scan
               Resource:
                 - !Ref RequestsTableArn
                 - !Sub "${RequestsTableArn}/index/*"
-                - !Ref OffersTableArn
-                - !Sub "${OffersTableArn}/index/*"
-                - !Ref MatchesTableArn
-                - !Sub "${MatchesTableArn}/index/*"
-                - !Ref AgentEventsTableArn
-                - !Ref PendingDecisionsTableArn
-                - !Ref AdminActionsTableArn
-                - !Sub "${AdminActionsTableArn}/index/*"
-            - Sid: ReadHmacSecret
+            - Sid: MatchesReadOnlyForEnrichment
               Effect: Allow
               Action:
-                - ssm:GetParameter
+                - dynamodb:GetItem
+                - dynamodb:Query
               Resource:
-                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HmacSecretParamPath}"
-            - Sid: ResumeAdminGateTaskToken
-              Effect: Allow
-              Action:
-                - states:SendTaskSuccess
-                - states:SendTaskFailure
-              # Step Functions SendTaskSuccess/SendTaskFailure require '*' resource scope.
-              Resource: "*"
+                - !Ref MatchesTableArn
+                - !Sub "${MatchesTableArn}/index/uid-index"
       Events:
         ListRequests:
           Type: HttpApi
@@ -972,6 +981,28 @@ Resources:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/requests/by-org/{org}
             Method: GET
+
+  OffersApiFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-offers-api-${StageName}
+      Handler: handlers/offers_api.handler
+      LoggingConfig:
+        LogGroup: !Ref OffersApiLogGroup
+      Policies:
+        - Statement:
+            - Sid: OffersReadWrite
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref OffersTableArn
+                - !Sub "${OffersTableArn}/index/*"
+      Events:
         ListOffers:
           Type: HttpApi
           Properties:
@@ -984,6 +1015,39 @@ Resources:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/offers
             Method: POST
+
+  MatchesApiFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-matches-api-${StageName}
+      Handler: handlers/matches_api.handler
+      LoggingConfig:
+        LogGroup: !Ref MatchesApiLogGroup
+      Policies:
+        - Statement:
+            - Sid: MatchesReadUpdate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref MatchesTableArn
+                - !Sub "${MatchesTableArn}/index/*"
+            - Sid: RequestsReadOnlyForEnrichment
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Ref RequestsTableArn
+            - Sid: AdminActionsRevealAudit
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource:
+                - !Ref AdminActionsTableArn
+      Events:
         ListMatches:
           Type: HttpApi
           Properties:
@@ -1002,12 +1066,63 @@ Resources:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/matches/{id}/status
             Method: POST
+
+  EventsApiFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-events-api-${StageName}
+      Handler: handlers/events_api.handler
+      LoggingConfig:
+        LogGroup: !Ref EventsApiLogGroup
+      Policies:
+        - Statement:
+            - Sid: AgentEventsReadOnly
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+              Resource:
+                - !Ref AgentEventsTableArn
+      Events:
         ListEvents:
           Type: HttpApi
           Properties:
             ApiId: !Ref GatewayHttpApi
             Path: /api/v1/events
             Method: GET
+
+  AdminDecisionsFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub pact-v2-admin-decisions-${StageName}
+      Handler: handlers/admin_decisions.handler
+      LoggingConfig:
+        LogGroup: !Ref AdminDecisionsLogGroup
+      Policies:
+        - Statement:
+            - Sid: PendingDecisionsReadUpdate
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource:
+                - !Ref PendingDecisionsTableArn
+            - Sid: AdminActionsDecisionAudit
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource:
+                - !Ref AdminActionsTableArn
+            - Sid: ResumeAdminGateTaskToken
+              Effect: Allow
+              Action:
+                - states:SendTaskSuccess
+                - states:SendTaskFailure
+              # Step Functions SendTaskSuccess/SendTaskFailure require '*' resource scope.
+              Resource: "*"
+      Events:
         SubmitAdminDecisionAction:
           Type: HttpApi
           Properties:
@@ -1080,6 +1195,22 @@ Outputs:
     Description: ARN of OutboxFailoverFn (on-demand failover, invoked on 410 Gone or 60s one-shot schedule)
     Value: !GetAtt OutboxFailoverFn.Arn
 
-  ReadAdminApiFnArn:
-    Description: ARN of ReadAdminApiFn
-    Value: !GetAtt ReadAdminApiFn.Arn
+  RequestsApiFnArn:
+    Description: ARN of RequestsApiFn
+    Value: !GetAtt RequestsApiFn.Arn
+
+  OffersApiFnArn:
+    Description: ARN of OffersApiFn
+    Value: !GetAtt OffersApiFn.Arn
+
+  MatchesApiFnArn:
+    Description: ARN of MatchesApiFn
+    Value: !GetAtt MatchesApiFn.Arn
+
+  EventsApiFnArn:
+    Description: ARN of EventsApiFn
+    Value: !GetAtt EventsApiFn.Arn
+
+  AdminDecisionsFnArn:
+    Description: ARN of AdminDecisionsFn
+    Value: !GetAtt AdminDecisionsFn.Arn

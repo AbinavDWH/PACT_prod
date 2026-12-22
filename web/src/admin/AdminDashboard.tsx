@@ -130,14 +130,19 @@ export function AdminDashboard({
         }
       }
 
+      if (cancelled) return;
+
       const client = new AgentWsClient({
         wsUrl: config.wsUrl,
         apiBaseUrl: config.apiBaseUrl,
         getFreshToken,
-        onEvent: pushEvent,
+        onEvent: (ev) => {
+          if (!cancelled) pushEvent(ev);
+        },
         onStatusChange: (status, errMsg) => {
+          if (cancelled) return;
           setWsStatus(status);
-          if (errMsg) setWsError(errMsg);
+          setWsError(errMsg ?? null);
           if (status === 'connected' || status === 'error') {
             setLoading(false);
           }

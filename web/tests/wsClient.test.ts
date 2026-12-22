@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AgentWsClient, type WsLike } from '../src/ws/client';
+import { AgentWsClient, type WsConnectionStatus, type WsLike } from '../src/ws/client';
 import type { AgentEvent } from '../src/ws/events';
 import { MOCK_AGENT_EVENTS, MOCK_RUN_ID } from '../src/mocks/mockEvents';
 
@@ -128,5 +128,102 @@ describe('AgentWsClient reconnect and replay', () => {
 
     client.stop();
     vi.useRealTimers();
+  });
+
+  it('requests limit=200 and follows next_cursor until null', async () => {
+    const sockets: MockWebSocket[] = [];
+    const requestedUrls: string[] = [];
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const urlStr = String(input);
+      requestedUrls.push(urlStr);
+      const url = new URL(urlStr);
+      expect(Number(url.searchParams.get('limit'))).toBeLessThanOrEqual(200);
+      expect(url.searchParams.get('limit')).toBe('200');
+
+      const cursor = url.searchParams.get('cursor');
+      if (!cursor) {
+        return new Response(
+          JSON.stringify({
+            items: MOCK_AGENT_EVENTS.slice(0, 2),
+            next_cursor: 'page-2-token',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          items: MOCK_AGENT_EVENTS.slice(2, 4),
+          next_cursor: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const received: AgentEvent[] = [];
+    const client = new AgentWsClient({
+      wsUrl: 'wss://example.test/staging',
+      apiBaseUrl: 'https://api.example.test',
+      getFreshToken: async () => 'jwt-token',
+      onEvent: (ev) => received.push(ev),
+      createWebSocket: () => {
+        const ws = new MockWebSocket();
+        sockets.push(ws);
+        return ws;
+      },
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    client.start();
+    await vi.waitFor(() => expect(sockets.length).toBe(1));
+    sockets[0]!.open();
+
+    await vi.waitFor(() => expect(received.map((e) => e.seq)).toEqual([1, 2, 3, 4]));
+    expect(requestedUrls).toHaveLength(2);
+    expect(requestedUrls[1]).toContain('cursor=page-2-token');
+
+    client.stop();
+  });
+
+  it('keeps WS status connected when history replay fails while socket is open', async () => {
+    const sockets: MockWebSocket[] = [];
+    const statuses: Array<{ status: WsConnectionStatus; err: string | null | undefined }> = [];
+
+    const fetchFn = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({ code: 'BAD_REQUEST', message: 'Invalid limit' }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const received: AgentEvent[] = [];
+    const client = new AgentWsClient({
+      wsUrl: 'wss://example.test/staging',
+      apiBaseUrl: 'https://api.example.test',
+      getFreshToken: async () => 'jwt-token',
+      onEvent: (ev) => received.push(ev),
+      onStatusChange: (status, err) => statuses.push({ status, err }),
+      createWebSocket: () => {
+        const ws = new MockWebSocket();
+        sockets.push(ws);
+        return ws;
+      },
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    client.start();
+    await vi.waitFor(() => expect(sockets.length).toBe(1));
+    sockets[0]!.open();
+
+    await vi.waitFor(() =>
+      expect(statuses.some((s) => s.status === 'connected' && s.err?.includes('400'))).toBe(true),
+    );
+    expect(statuses.some((s) => s.status === 'error')).toBe(false);
+
+    // Live events still arrive on the open socket
+    sockets[0]!.emitMessage(MOCK_AGENT_EVENTS[0]!);
+    expect(received).toHaveLength(1);
+
+    client.stop();
   });
 });

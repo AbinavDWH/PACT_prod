@@ -56,6 +56,8 @@ android {
         buildConfigField("String", "WS_GATEWAY_URL", "\"${pactProp("pact.wsGatewayUrl", "wss://example.invalid/")}\"")
         buildConfigField("String", "COGNITO_REGION", "\"${pactProp("pact.cognitoRegion", "ap-south-1")}\"")
         buildConfigField("String", "COGNITO_CLIENT_ID", "\"${pactProp("pact.cognitoClientId", "")}\"")
+        // ABE-08: MapLibre style. The demo style is world outlines only; the team's own tile host replaces it.
+        buildConfigField("String", "MAP_STYLE_URL", "\"${pactProp("pact.mapStyleUrl", "https://demotiles.maplibre.org/style.json")}\"")
     }
 
     buildTypes {
@@ -63,6 +65,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // MapLibre's native engine is ~10-13 MB per ABI. Phones are ARM; x86 is only for
+            // emulators, which run debug builds (all ABIs).
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
     }
 
@@ -115,6 +120,8 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.work.runtime.ktx)
+    // ABE-08 offline map: vector tiles + offline regions, no Google Play Services.
+    implementation(libs.maplibre.android)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)

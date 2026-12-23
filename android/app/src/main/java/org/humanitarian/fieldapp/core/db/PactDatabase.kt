@@ -24,13 +24,15 @@ class Converters {
  */
 @Database(
     entities = [CachedGateway::class, OutboxItem::class, SubmittedReport::class, RelayInboundItem::class, SyncMeta::class, Mission::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
     autoMigrations = [
         // v2: field_outbox_queue.sms_tried (ABE-05 failover history).
         AutoMigration(from = 1, to = 2),
         // v3: missions (ABE-07 provider deliveries).
         AutoMigration(from = 2, to = 3),
+        // v4: submitted_reports.lat/lon (ABE-08 map pins).
+        AutoMigration(from = 3, to = 4),
     ],
 )
 @TypeConverters(Converters::class)

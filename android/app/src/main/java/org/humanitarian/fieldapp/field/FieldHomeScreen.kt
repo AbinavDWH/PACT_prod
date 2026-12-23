@@ -38,6 +38,7 @@ fun FieldHomeScreen(
     onReports: () -> Unit,
     /** Null unless the user is a provider with an org (A| allocations are addressed to it). */
     onMissions: (() -> Unit)?,
+    onMap: () -> Unit,
     justSent: Boolean = false,
     vm: FieldHomeViewModel = viewModel(),
 ) {
@@ -64,6 +65,7 @@ fun FieldHomeScreen(
         }
         OutlinedButton(onClick = onReports, modifier = Modifier.fillMaxWidth()) { Text("My reports") }
         onMissions?.let { OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Assigned missions") } }
+        OutlinedButton(onClick = onMap, modifier = Modifier.fillMaxWidth()) { Text("Offline map") }
         if (state.pending > 0) Text("${state.pending} report(s) waiting to be delivered", color = MaterialTheme.colorScheme.primary)
 
         Card(Modifier.fillMaxWidth()) {

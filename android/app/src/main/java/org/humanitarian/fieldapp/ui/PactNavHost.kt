@@ -17,6 +17,13 @@ import org.humanitarian.fieldapp.appContainer
 import org.humanitarian.fieldapp.core.auth.AuthState
 import org.humanitarian.fieldapp.core.auth.FieldUid
 import org.humanitarian.fieldapp.core.auth.Role
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import org.humanitarian.fieldapp.field.map.MapPins
+import org.humanitarian.fieldapp.field.map.MapScreen
+import org.humanitarian.fieldapp.field.map.MapViewModel
+import org.humanitarian.fieldapp.field.map.OfflineAreas
 import org.humanitarian.fieldapp.field.missions.MissionsScreen
 import org.humanitarian.fieldapp.field.missions.MissionsViewModel
 import org.humanitarian.fieldapp.field.reports.ReportsScreen
@@ -45,6 +52,7 @@ object Routes {
     const val SOS_SENT = "sos_sent"
     const val REPORTS = "field/reports"
     const val MISSIONS = "field/missions"
+    const val MAP = "field/map"
 }
 
 @Composable
@@ -87,6 +95,7 @@ fun PactNavHost() {
                 onNewSos = { nav.navigate(Routes.SOS) },
                 onReports = { nav.navigate(Routes.REPORTS) },
                 onMissions = if (isProvider) { { nav.navigate(Routes.MISSIONS) } } else null,
+                onMap = { nav.navigate(Routes.MAP) },
                 justSent = justSent,
             )
         }
@@ -153,6 +162,25 @@ fun PactNavHost() {
                 }
             })
             MissionsScreen(vm, taxonomy, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.MAP) {
+            val s = authState as? AuthState.SignedIn ?: return@composable
+            val context = LocalContext.current
+            val uid = FieldUid.fromSub(s.claims.sub)
+            val orgId = s.claims.orgId?.takeIf { s.claims.hasRole(Role.PROVIDER) }
+            val taxonomy = container.codec.taxonomy
+            val vm: MapViewModel = viewModel(factory = viewModelFactory {
+                initializer {
+                    val reports = container.db.reports().observeAll().map { all -> all.filter { it.uid == uid } }
+                    val missions = orgId?.let { container.db.missions().observe(it) } ?: flowOf(emptyList())
+                    MapViewModel(
+                        pins = combine(reports, missions) { r, m -> MapPins.build(taxonomy, r, m) },
+                        styleUrl = container.deviceSettings.mapStyleUrl,
+                        store = OfflineAreas(context),
+                    )
+                }
+            })
+            MapScreen(vm, onBack = { nav.popBackStack() })
         }
         composable(Routes.RELAY) { if (authState is AuthState.SignedIn) RelayHomeScreen() }
         composable(Routes.SETTINGS) { ServerSettingsScreen(container.serverConfig, container.deviceSettings, onDone = { nav.popBackStack() }) }

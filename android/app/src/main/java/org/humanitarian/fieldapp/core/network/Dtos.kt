@@ -88,6 +88,7 @@ data class GatewayMe(
     @SerialName("battery_pct") val batteryPct: Int? = null,
     @SerialName("inbound_count") val inboundCount: Int? = null,
     @SerialName("outbound_count") val outboundCount: Int? = null,
+    @SerialName("failed_count") val failedCount: Int? = null,
     @SerialName("last_ping_at") val lastPingAt: String? = null,
     val reason: String? = null,
     @SerialName("created_at") val createdAt: String? = null,

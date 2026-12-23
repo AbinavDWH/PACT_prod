@@ -34,7 +34,14 @@ import org.humanitarian.fieldapp.field.sos.AndroidLocationSource
 import org.humanitarian.fieldapp.field.sos.SosForm
 import org.humanitarian.fieldapp.field.sos.SosScreen
 import org.humanitarian.fieldapp.field.sos.SosViewModel
+import android.os.Build
+import android.telephony.TelephonyManager
+import org.humanitarian.fieldapp.core.db.SyncMeta
+import org.humanitarian.fieldapp.core.sync.RelayForwarder
+import org.humanitarian.fieldapp.relay.RegisterForm
 import org.humanitarian.fieldapp.relay.RelayHomeScreen
+import org.humanitarian.fieldapp.relay.RelayStatus
+import org.humanitarian.fieldapp.relay.RelayViewModel
 import org.humanitarian.fieldapp.ui.auth.LoginScreen
 import org.humanitarian.fieldapp.ui.auth.LoginViewModel
 import org.humanitarian.fieldapp.ui.settings.ServerSettingsScreen
@@ -182,7 +189,35 @@ fun PactNavHost() {
             })
             MapScreen(vm, onBack = { nav.popBackStack() })
         }
-        composable(Routes.RELAY) { if (authState is AuthState.SignedIn) RelayHomeScreen() }
+        composable(Routes.RELAY) {
+            val s = authState as? AuthState.SignedIn ?: return@composable
+            val context = LocalContext.current
+            val vm: RelayViewModel = viewModel(factory = viewModelFactory {
+                initializer {
+                    RelayViewModel(
+                        hasVolunteerRole = RoleAccess.canUseRelay(s.claims),
+                        fetchMe = { container.api().gatewayMe() },
+                        register = { container.api().registerGateway(it) },
+                        mode = container.relayMode,
+                        connection = RelayStatus.connection,
+                        queuedInbound = container.db.relayInbound().observePendingCount(),
+                        rememberGatewayId = { id ->
+                            if (id == null) container.db.syncMeta().remove(RelayForwarder.KEY_GATEWAY_ID)
+                            else container.db.syncMeta().put(SyncMeta(RelayForwarder.KEY_GATEWAY_ID, id))
+                        },
+                        rememberOwnPhone = { phone ->
+                            if (container.deviceSettings.ownPhoneE164.isNullOrBlank()) container.deviceSettings.ownPhoneE164 = phone
+                        },
+                        defaults = RegisterForm(
+                            phone = container.deviceSettings.ownPhoneE164.orEmpty(),
+                            deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80),
+                            carrier = context.getSystemService(TelephonyManager::class.java)?.networkOperatorName.orEmpty().take(40),
+                        ),
+                    )
+                }
+            })
+            RelayHomeScreen(vm, onBack = { nav.popBackStack() })
+        }
         composable(Routes.SETTINGS) { ServerSettingsScreen(container.serverConfig, container.deviceSettings, onDone = { nav.popBackStack() }) }
     }
 }

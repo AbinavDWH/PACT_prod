@@ -24,4 +24,11 @@ class PackageIsolationTest {
         val v = violations("relay", "field")
         assertTrue(v.joinToString("\n"), v.isEmpty())
     }
+
+    /** core/ is shared by both, so it must not depend on either (or on the app's ui/). */
+    @Test
+    fun coreDoesNotReferenceFeaturePackages() {
+        val v = listOf("field", "relay", "ui").flatMap { violations("core", "$it.") }
+        assertTrue(v.joinToString("\n"), v.isEmpty())
+    }
 }

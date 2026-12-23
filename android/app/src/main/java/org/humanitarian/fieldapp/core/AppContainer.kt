@@ -75,11 +75,15 @@ class AppContainer(context: Context) {
 
     val deviceSettings: DeviceSettings by lazy { DeviceSettings(app) }
 
+    /** Volunteer Relay Mode switch (ABE-09); ABE-10/11 start and stop relaying from it. */
+    val relayMode: RelayModeStore by lazy { PrefsRelayModeStore(app) }
+
     /** This phone's own number, so it is never chosen as its own relay. */
     fun ownPhoneE164(): String? = deviceSettings.ownPhoneE164
 
     /** Sign out and forget per-user cached state. Queued SOS reports are kept and sent after the next sign-in. */
     suspend fun signOut() {
+        relayMode.setEnabled(false) // the next user must pass the volunteer gate again
         auth.signOut()
         db.syncMeta().remove(RelayForwarder.KEY_GATEWAY_ID)
     }

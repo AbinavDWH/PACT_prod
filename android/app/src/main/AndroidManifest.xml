@@ -21,6 +21,15 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
+    <!--
+      ABE-10: volunteer relay foreground service (WSS /ws/gateway, texts pushed C|/A| frames).
+      remoteMessaging, not dataSync: dataSync is capped at ~6 h/day on Android 15+.
+      POST_NOTIFICATIONS is asked when Relay Mode is turned on; the relay works without it.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Tablets without a SIM can still report over HTTPS. -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -57,5 +66,11 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+
+        <!-- ABE-10: runs only while an approved volunteer has Relay Mode ON. -->
+        <service
+            android:name=".relay.RelayForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
     </application>
 </manifest>

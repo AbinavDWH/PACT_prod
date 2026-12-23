@@ -1,4 +1,4 @@
-package org.humanitarian.fieldapp.field.send
+package org.humanitarian.fieldapp.core.sms
 
 import android.Manifest
 import android.app.Activity
@@ -18,9 +18,13 @@ import kotlin.coroutines.resume
 
 /**
  * Sends one single-part SMS (frames are always <= 160 GSM-7 septets) and waits for the
- * radio's "sent" result. Delivery reports are not requested: the C| ACK is the real proof.
+ * radio's "sent" result. Shared by the field client (SOS fallback) and the relay (C|/A| out). Delivery reports are not requested: the C| ACK is the real proof.
  */
-class AndroidSmsTransport(context: Context) : SmsTransport {
+class AndroidSmsTransport(
+    context: Context,
+    /** How long to wait for the radio's "sent" result before treating the SMS as sent. */
+    private val sentTimeoutMs: Long = DEFAULT_SENT_TIMEOUT_MS,
+) : SmsTransport {
     private val app = context.applicationContext
 
     fun hasPermission(): Boolean =
@@ -31,7 +35,7 @@ class AndroidSmsTransport(context: Context) : SmsTransport {
         val sms = app.getSystemService(SmsManager::class.java) ?: return SmsResult.NoService
         // No answer from the radio in time: it may still go out, so treat it as sent and let
         // the ACK timeout decide. Never "unsent", which would allow an HTTP duplicate.
-        return withTimeoutOrNull(SENT_TIMEOUT_MS) { sendAndAwait(sms, phoneE164, text) } ?: SmsResult.Sent
+        return withTimeoutOrNull(sentTimeoutMs) { sendAndAwait(sms, phoneE164, text) } ?: SmsResult.Sent
     }
 
     private suspend fun sendAndAwait(sms: SmsManager, phone: String, text: String): SmsResult =
@@ -66,7 +70,7 @@ class AndroidSmsTransport(context: Context) : SmsTransport {
         else -> SmsResult.Failed("sms error $code")
     }
 
-    private companion object {
-        const val SENT_TIMEOUT_MS = 60_000L
+    companion object {
+        const val DEFAULT_SENT_TIMEOUT_MS = 60_000L
     }
 }

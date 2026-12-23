@@ -150,12 +150,17 @@ data class UpdateMatchStatusResponse(
 
 // ---- /ws/gateway messages ----
 
+/**
+ * 5-minute keep-alive. The counters are left out (null is not encoded): ws_ping.py would SET
+ * them over the totals that sms_inbound/outbox_ack ADD to on the server, so the server stays
+ * the only owner of inbound/outbound counts.
+ */
 @Serializable
 data class WsGatewayPing(
     val action: String = "ping",
-    @SerialName("battery_pct") val batteryPct: Int,
-    @SerialName("inbound_count") val inboundCount: Int,
-    @SerialName("outbound_count") val outboundCount: Int,
+    @SerialName("battery_pct") val batteryPct: Int? = null,
+    @SerialName("inbound_count") val inboundCount: Int? = null,
+    @SerialName("outbound_count") val outboundCount: Int? = null,
 )
 
 @Serializable
@@ -165,6 +170,7 @@ data class WsGatewayOutboxAck(
     val status: String,
     @SerialName("error_code") val errorCode: String? = null,
     @SerialName("error_message") val errorMessage: String? = null,
+    @SerialName("sent_at") val sentAt: String? = null,
     @SerialName("delivered_at") val deliveredAt: String? = null,
 )
 

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -42,6 +44,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 
 private val RELAY_SMS_PERMISSIONS = arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
+
+/** Asked together when Relay Mode is turned on. Notifications are optional; SMS is required. */
+private val RELAY_PERMISSIONS: Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) RELAY_SMS_PERMISSIONS + Manifest.permission.POST_NOTIFICATIONS
+    else RELAY_SMS_PERMISSIONS
 
 /** ABE-09: role-gated volunteer relay registration and dashboard. */
 @Composable
@@ -55,6 +62,8 @@ fun RelayHomeScreen(vm: RelayViewModel, onBack: () -> Unit) {
         vm.setRelay(true, smsGranted())
     }
     BatteryLevel(vm::onBattery)
+    // The foreground service follows Relay Mode (ABE-10). Starting it again while it runs is harmless.
+    LaunchedEffect(vm) { vm.relayMode.collect { on -> RelayForegroundService.sync(context, on) } }
 
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -99,7 +108,7 @@ fun RelayHomeScreen(vm: RelayViewModel, onBack: () -> Unit) {
                     when {
                         !on -> vm.setRelay(false)
                         smsGranted() -> vm.setRelay(true)
-                        else -> askSms.launch(RELAY_SMS_PERMISSIONS)
+                        else -> askSms.launch(RELAY_PERMISSIONS)
                     }
                 },
                 onRefresh = vm::refresh,

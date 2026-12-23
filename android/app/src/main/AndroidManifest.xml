@@ -67,6 +67,20 @@
             </intent-filter>
         </receiver>
 
+        <!--
+          ABE-11: volunteer relay inbound Q|/S|/N| frames -> POST /sms/inbound.
+          Disabled by default; enabled through PackageManager only while Relay Mode is ON.
+        -->
+        <receiver
+            android:name=".relay.RelaySmsReceiver"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
         <!-- ABE-10: runs only while an approved volunteer has Relay Mode ON. -->
         <service
             android:name=".relay.RelayForegroundService"

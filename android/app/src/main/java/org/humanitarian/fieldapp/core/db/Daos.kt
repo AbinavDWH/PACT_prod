@@ -113,6 +113,9 @@ interface RelayInboundDao {
     @Query("SELECT COUNT(*) FROM relay_inbound_queue WHERE status = 'PENDING'")
     fun observePendingCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM relay_inbound_queue WHERE status = 'PENDING'")
+    suspend fun pendingCount(): Int
+
     /** Give up on frames older than [before] (the backend dedupe window is 24 h). */
     @Query("DELETE FROM relay_inbound_queue WHERE created_at < :before")
     suspend fun pruneOlderThan(before: Long): Int

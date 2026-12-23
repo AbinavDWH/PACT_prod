@@ -82,4 +82,49 @@ class RelayForwarderTest : DbTestBase() {
         assertTrue(r.shouldRetry)
         assertEquals(1, db.relayInbound().pending().single().attempts)
     }
+
+    @Test
+    fun offlineBeforeGatewayIdIsCachedRetriesLater() = runBlocking {
+        queue("Q|001|U1|x|y|ABCD")
+        server.shutdown() // no data, no cached gateway_id
+        val r = fwd.drain()
+        assertNull(r.stopReason)
+        assertTrue("worker must retry, not give up", r.shouldRetry)
+        assertEquals(1, db.relayInbound().pending().size)
+    }
+
+    @Test
+    fun drainsMoreThanOneBatch() = runBlocking {
+        db.syncMeta().put(SyncMeta(RelayForwarder.KEY_GATEWAY_ID, "GW7"))
+        repeat(120) { queue("Q|%03d|U1|x|y|ABCD".format(it)) }
+        repeat(120) { server.enqueue(MockResponse().setResponseCode(202).setBody("""{"run_id":"run_$it","status":"accepted"}""")) }
+        val r = fwd.drain()
+        assertEquals(120, r.forwarded)
+        assertEquals(0, r.pending)
+    }
+
+    @Test
+    fun serverErrorsDoNotLoopWithinOneRun() = runBlocking {
+        db.syncMeta().put(SyncMeta(RelayForwarder.KEY_GATEWAY_ID, "GW7"))
+        queue("Q|001|U1|x|y|ABCD")
+        queue("Q|002|U1|x|y|ABCD")
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(503)) }
+        val r = fwd.drain()
+        assertEquals(2, server.requestCount)
+        assertEquals(2, r.pending)
+        assertTrue(r.shouldRetry)
+    }
+
+    @Test
+    fun rowIsDeletedOnceItHasFailedTooOften() = runBlocking {
+        db.syncMeta().put(SyncMeta(RelayForwarder.KEY_GATEWAY_ID, "GW7"))
+        db.relayInbound().insert(
+            RelayInboundItem(frame = "Q|001|U1|x|y|ABCD", senderPhone = "+919876543210", receivedAt = "2026-12-22T10:00:00Z",
+                createdAt = 1_000, attempts = RelayForwarder.MAX_ATTEMPTS - 1),
+        )
+        server.enqueue(MockResponse().setResponseCode(503))
+        val r = fwd.drain()
+        assertEquals(1, r.dropped)
+        assertEquals(0, db.relayInbound().pendingCount())
+    }
 }

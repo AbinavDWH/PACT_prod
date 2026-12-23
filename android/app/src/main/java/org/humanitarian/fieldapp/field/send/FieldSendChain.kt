@@ -1,5 +1,8 @@
 package org.humanitarian.fieldapp.field.send
 
+import org.humanitarian.fieldapp.core.sms.SmsResult
+import org.humanitarian.fieldapp.core.sms.SmsTransport
+
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext

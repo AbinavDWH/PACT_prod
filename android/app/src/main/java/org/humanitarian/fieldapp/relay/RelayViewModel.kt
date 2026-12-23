@@ -69,6 +69,9 @@ class RelayViewModel(
             )
         }.stateIn(viewModelScope, SharingStarted.Eagerly, RelayUiState(form = defaults))
 
+    /** Relay Mode as stored; the screen starts or stops the foreground service from it. */
+    val relayMode: StateFlow<Boolean> get() = mode.enabled
+
     init { refresh() }
 
     /** Re-check the gate with the server and refresh counters. */

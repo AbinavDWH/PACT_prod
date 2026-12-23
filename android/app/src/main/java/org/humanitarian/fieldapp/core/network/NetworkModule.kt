@@ -37,9 +37,12 @@ class NetworkModule(
         }
         .build()
 
-    /** WebSocket client: OkHttp sends protocol pings so dead sockets are noticed between app pings. */
+    /**
+     * WebSocket client for /ws/gateway. No OkHttp protocol pings: waking the radio every 30 s
+     * would drain a relay phone. The relay's 5-minute JSON ping (answered with a pong) keeps
+     * the API Gateway connection alive (10-minute idle limit) and detects dead sockets.
+     */
     val socketClient: OkHttpClient = baseClient.newBuilder()
-        .pingInterval(30, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 

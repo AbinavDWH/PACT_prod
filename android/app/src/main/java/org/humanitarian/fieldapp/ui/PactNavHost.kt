@@ -39,6 +39,7 @@ import android.telephony.TelephonyManager
 import org.humanitarian.fieldapp.core.db.SyncMeta
 import org.humanitarian.fieldapp.core.sync.RelayForwarder
 import org.humanitarian.fieldapp.relay.RegisterForm
+import org.humanitarian.fieldapp.relay.RelayForegroundService
 import org.humanitarian.fieldapp.relay.RelayHomeScreen
 import org.humanitarian.fieldapp.relay.RelayStatus
 import org.humanitarian.fieldapp.relay.RelayViewModel
@@ -68,6 +69,7 @@ fun PactNavHost() {
     val authState by container.auth.state.collectAsState()
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     // Session ended (sign-out or revoked refresh token): drop back to the login screen.
     LaunchedEffect(authState) {
@@ -76,6 +78,8 @@ fun PactNavHost() {
             // Reports queued while signed out or offline go out now; refresh the volunteer list.
             container.scheduler.kickOutbox()
             container.scheduler.syncGatewaysNow()
+            // Relay Mode survives restarts: bring the relay back while the app is in the foreground.
+            if (container.relayMode.enabled.value) RelayForegroundService.sync(context, true)
         }
     }
 

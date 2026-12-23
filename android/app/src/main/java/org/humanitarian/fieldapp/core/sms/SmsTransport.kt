@@ -1,4 +1,4 @@
-package org.humanitarian.fieldapp.field.send
+package org.humanitarian.fieldapp.core.sms
 
 /** Result of handing one SMS to the radio. */
 sealed interface SmsResult {

@@ -70,7 +70,7 @@ export function LoginPage() {
           </div>
         </div>
 
-        {isMockMode && (
+        {import.meta.env.DEV && isMockMode && (
           <div
             role="note"
             style={{

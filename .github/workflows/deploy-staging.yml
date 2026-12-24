@@ -39,6 +39,8 @@ jobs:
               - 'shared/**'
             web:
               - 'web/**'
+              - 'infra/samconfig.toml'
+              - '.github/workflows/deploy-staging.yml'
 
   deploy-backend:
     needs: changes
@@ -69,8 +71,8 @@ jobs:
         run: sam deploy --config-file samconfig.toml --no-confirm-changeset --no-fail-on-empty-changeset
 
   deploy-web:
-    needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.web == 'true'
+    needs: [changes, deploy-backend]
+    if: always() && needs.changes.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.web == 'true') && (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,9 +95,20 @@ jobs:
           VITE_COGNITO_CLIENT_ID: ${{ secrets.VITE_COGNITO_CLIENT_ID }}
           VITE_ENABLE_MOCKS: 'false'
         run: npm ci && npm run build
-      - name: Sync dist/ to staging S3 web bucket
-        run: aws s3 sync web/dist/ s3://pact-v2-web-staging-438677359901 --delete --region ap-south-1
-      - name: Invalidate CloudFront distribution if enabled
+      - name: Sync hashed assets to staging S3 web bucket
+        run: |
+          aws s3 sync web/dist/assets/ s3://pact-v2-web-staging-438677359901/assets/ \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable" \
+            --region ap-south-1
+      - name: Sync SPA shell and static root files to staging S3 web bucket
+        run: |
+          aws s3 sync web/dist/ s3://pact-v2-web-staging-438677359901/ \
+            --delete \
+            --exclude "assets/*" \
+            --cache-control "no-cache, no-store, must-revalidate" \
+            --region ap-south-1
+      - name: Invalidate CloudFront distribution and report live URL
         run: |
           CORE_STACK_ARN="$(aws cloudformation describe-stack-resources \
             --region ap-south-1 \
@@ -108,9 +121,18 @@ jobs:
             --stack-name "$CORE_STACK_ARN" \
             --query "Stacks[0].Outputs[?OutputKey=='WebDistributionId'].OutputValue" \
             --output text)"
+          DIST_DOMAIN="$(aws cloudformation describe-stacks \
+            --region ap-south-1 \
+            --stack-name "$CORE_STACK_ARN" \
+            --query "Stacks[0].Outputs[?OutputKey=='WebDistributionDomain'].OutputValue" \
+            --output text)"
           if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]]; then
             echo "Creating CloudFront invalidation for distribution ${DIST_ID}"
             aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths '/*'
+            echo "Live Web URL: https://${DIST_DOMAIN}/login"
+            echo "### Live Web Portal" >> "$GITHUB_STEP_SUMMARY"
+            echo "- URL: https://${DIST_DOMAIN}/login" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Distribution ID: \`${DIST_ID}\`" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "WebDistributionId is empty (EnableCloudFront=false); skipping invalidation."
           fi

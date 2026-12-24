@@ -301,11 +301,30 @@ class Intake:
             if not _condition_failed(err):
                 raise
 
-        self._emit(run_id, "A0", "run.started", {
-            **{k: request[k] for k in ("situation", "urgency", "headcount_estimate")},
-            "uid": message["uid"], "transport": message["transport"],
-            "needs": [n["resource"] for n in needs],
-            "location": {"lat": request["lat"], "lon": request["lon"]}})
+        a1_summary = (
+            "Unique request verified; within rate limit"
+            if message["dedupe_key"]
+            else "No sequence number; dedupe skipped; within rate limit"
+        )
+        try:
+            events = self._broadcaster(run_id)
+        except Exception as err:
+            log.error("event not sent: run=%s type=run.started error=%s",
+                      run_id, type(err).__name__)
+            events = None
+        if (
+            events is not None
+            and self._emit(run_id, "A0", "run.started", {
+                **{k: request[k] for k in ("situation", "urgency", "headcount_estimate")},
+                "uid": message["uid"], "transport": message["transport"],
+                "needs": [n["resource"] for n in needs],
+                "location": {"lat": request["lat"], "lon": request["lon"]}},
+                broadcaster=events)
+            and self._emit(run_id, "A1", "agent.entered", {"attempt": 1}, broadcaster=events)
+        ):
+            self._emit(run_id, "A1", "agent.completed", {
+                "attempt": 1, "summary": a1_summary, "simulated": False},
+                broadcaster=events)
         try:
             # Same name and input on a retry, so AWS will not start a second run.
             self._stepfunctions.start_execution(
@@ -318,13 +337,16 @@ class Intake:
         return {"status_code": 202, "status": "accepted", "run_id": run_id,
                 "request_id": request_id, **self._ack(message, "ACK")}
 
-    def _emit(self, run_id: str, agent: str, event_type: str, payload: dict) -> None:
+    def _emit(self, run_id: str, agent: str, event_type: str, payload: dict,
+              broadcaster=None) -> bool:
         """The dashboard must never stop an SOS, so event failures are only logged."""
         try:
-            self._broadcaster(run_id).emit(agent, event_type, payload)
+            (broadcaster or self._broadcaster(run_id)).emit(agent, event_type, payload)
+            return True
         except Exception as err:
             log.error("event not sent: run=%s type=%s error=%s",
                       run_id, event_type, type(err).__name__)
+            return False
 
 
 _intake: Intake | None = None

@@ -6,10 +6,10 @@
 - Provider portal: org-scoped mission queue, masked victim panel, two-party reveal with confirmation modal (in-memory only), provider map, and depot stockpile grid.
 - `qa/` suites: contract event & OpenAPI path parity (`contract_events.test.ts`), RBAC role matrix + opt-in staging `403` suite (`rbac.test.ts`), XSS static + DOM suite (`xss.test.tsx`), and KEH-09 dry-run concurrency/DUP/reject-replan suite (`e2e_race.test.ts`).
 - Production build (`web/dist/`) verified with mocks off and zero secrets or mock strings in `dist/assets/*.js`.
+- **A1 Dedupe rail tick**: `services/pipeline/agents/intake_fn.py` now emits `A1` `agent.entered` and `agent.completed` events after `A0` `run.started` (covered by unit tests in `services/pipeline/tests/test_intake.py`; pending pipeline deploy to staging).
 
 ## Blocked
 - **S3 / CloudFront deploy (INT-03 / INT-05)**: CloudFront is currently disabled.
-- **A1 Dedupe rail tick**: `services/pipeline/agents/intake_fn.py` does not emit an `A1` `agent.entered`/`agent.completed` event (backend gap).
 - **Live KEH-09 concurrency run**: Requires Abi's approval before enabling `PACT_E2E_LIVE=true` on shared staging.
 
 ## Untested Against Staging

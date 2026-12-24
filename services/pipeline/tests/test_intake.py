@@ -104,9 +104,34 @@ def test_sms_sos_is_saved_and_starts_a_run(intake, tables, sfn):
 
 def test_run_started_event_hides_the_exact_location(intake, tables):
     intake.handle(sms(Q))
-    [event] = rows(tables["AgentEventsTable"])
-    assert event["type"] == "run.started"
-    assert float(event["payload"]["location"]["lat"]) == 13.08
+    events = sorted(rows(tables["AgentEventsTable"]), key=lambda e: int(e["seq"]))
+    assert [(int(e["seq"]), e["agent"], e["type"]) for e in events] == [
+        (1, "A0", "run.started"),
+        (2, "A1", "agent.entered"),
+        (3, "A1", "agent.completed"),
+    ]
+    assert float(events[0]["payload"]["location"]["lat"]) == 13.08
+    assert events[1]["payload"] == {"attempt": 1}
+    assert events[2]["payload"] == {
+        "attempt": 1,
+        "summary": "Unique request verified; within rate limit",
+        "simulated": False,
+    }
+
+
+def test_online_need_without_seq_emits_a1_skip_summary(intake, tables):
+    intake.handle(online(seq=...))
+    events = sorted(rows(tables["AgentEventsTable"]), key=lambda e: int(e["seq"]))
+    assert [(e["agent"], e["type"]) for e in events] == [
+        ("A0", "run.started"),
+        ("A1", "agent.entered"),
+        ("A1", "agent.completed"),
+    ]
+    assert events[2]["payload"] == {
+        "attempt": 1,
+        "summary": "No sequence number; dedupe skipped; within rate limit",
+        "simulated": False,
+    }
 
 
 def test_online_need_keeps_exact_values(intake, tables):

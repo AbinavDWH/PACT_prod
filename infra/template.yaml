@@ -24,11 +24,22 @@ Parameters:
       - "false"
     Description: Set to false to skip CloudFront distribution creation while account verification is pending.
 
+  EnableAmplify:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set to true to host the static web portal on AWS Amplify Hosting.
+
 Conditions:
   IsStaging: !Equals [!Ref StageName, staging]
   UseCloudFront: !Equals [!Ref EnableCloudFront, "true"]
+  UseAmplify: !Equals [!Ref EnableAmplify, "true"]
   UseCloudFrontAndStaging: !And [!Condition UseCloudFront, !Condition IsStaging]
   UseCloudFrontProd: !And [!Condition UseCloudFront, !Not [!Condition IsStaging]]
+  UseAmplifyAndStaging: !And [!Condition UseAmplify, !Condition IsStaging]
+  UseAmplifyProd: !And [!Condition UseAmplify, !Not [!Condition IsStaging]]
 
 Resources:
   CoreStack:
@@ -39,6 +50,7 @@ Resources:
         StageName: !Ref StageName
         AlertEmail: !Ref AlertEmail
         EnableCloudFront: !Ref EnableCloudFront
+        EnableAmplify: !Ref EnableAmplify
 
   GatewayStack:
     Type: AWS::Serverless::Application
@@ -53,9 +65,15 @@ Resources:
             - UseCloudFrontProd
             - !Sub "https://${CoreStack.Outputs.WebDistributionDomain}"
             - !If
-              - IsStaging
-              - "http://localhost:5173"
-              - ""
+              - UseAmplifyAndStaging
+              - !Sub "${CoreStack.Outputs.AmplifyUrl},http://localhost:5173"
+              - !If
+                - UseAmplifyProd
+                - !GetAtt CoreStack.Outputs.AmplifyUrl
+                - !If
+                  - IsStaging
+                  - "http://localhost:5173"
+                  - ""
         UserPoolId: !GetAtt CoreStack.Outputs.UserPoolId
         UserPoolClientId: !GetAtt CoreStack.Outputs.UserPoolClientId
         HmacSecretParamPath: !GetAtt CoreStack.Outputs.HmacSecretParamPath
@@ -136,6 +154,18 @@ Outputs:
   WebDistributionDomain:
     Description: CloudFront distribution domain name for static web hosting
     Value: !GetAtt CoreStack.Outputs.WebDistributionDomain
+
+  AmplifyAppId:
+    Description: Amplify App ID (empty when EnableAmplify=false)
+    Value: !GetAtt CoreStack.Outputs.AmplifyAppId
+
+  AmplifyBranchName:
+    Description: Amplify branch name (empty when EnableAmplify=false)
+    Value: !GetAtt CoreStack.Outputs.AmplifyBranchName
+
+  AmplifyUrl:
+    Description: Live HTTPS URL for the Amplify-hosted web portal
+    Value: !GetAtt CoreStack.Outputs.AmplifyUrl
 
   GroqApiKeyParamPath:
     Description: SSM Parameter Store path for the Groq API key

@@ -24,9 +24,19 @@ Parameters:
       - "false"
     Description: Set to false to skip CloudFront distribution creation while account verification is pending.
 
+  EnableAmplify:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set to true to host the static web portal on AWS Amplify Hosting (HTTPS, SPA fallback, security headers).
+
 Conditions:
+  IsStaging: !Equals [!Ref StageName, staging]
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
   UseCloudFront: !Equals [!Ref EnableCloudFront, "true"]
+  UseAmplify: !Equals [!Ref EnableAmplify, "true"]
 
 Resources:
   # ---------------------------------------------------------------------------
@@ -223,6 +233,50 @@ Resources:
             Condition:
               StringEquals:
                 AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}
+
+  # ---------------------------------------------------------------------------
+  # AWS Amplify Hosting (manual zip deploy from CI, zero GitHub PAT required)
+  # ---------------------------------------------------------------------------
+  WebAmplifyApp:
+    Type: AWS::Amplify::App
+    Condition: UseAmplify
+    Properties:
+      Name: !Sub pact-v2-web-${StageName}
+      Description: !Sub PACT v2 static web portal (${StageName})
+      Platform: WEB
+      CustomRules:
+        - Source: '</^[^.]+$|\.(?!(css|gif|ico|jpg|jpeg|js|json|map|png|svg|txt|webp|woff|woff2)$)([^.]+$)/>'
+          Target: /index.html
+          Status: '200'
+      CustomHeaders: |
+        customHeaders:
+          - pattern: '**/*'
+            headers:
+              - key: Strict-Transport-Security
+                value: 'max-age=31536000; includeSubDomains'
+              - key: X-Content-Type-Options
+                value: 'nosniff'
+              - key: X-Frame-Options
+                value: 'DENY'
+              - key: Referrer-Policy
+                value: 'strict-origin-when-cross-origin'
+          - pattern: '/assets/*'
+            headers:
+              - key: Cache-Control
+                value: 'public, max-age=31536000, immutable'
+          - pattern: '/index.html'
+            headers:
+              - key: Cache-Control
+                value: 'no-cache, no-store, must-revalidate'
+
+  WebAmplifyBranch:
+    Type: AWS::Amplify::Branch
+    Condition: UseAmplify
+    Properties:
+      AppId: !GetAtt WebAmplifyApp.AppId
+      BranchName: !Ref StageName
+      Stage: !If [IsStaging, DEVELOPMENT, PRODUCTION]
+      EnableAutoBuild: false
 
   # ---------------------------------------------------------------------------
   # DynamoDB Tables (100% On-Demand / PAY_PER_REQUEST)
@@ -563,6 +617,18 @@ Outputs:
   WebDistributionDomain:
     Description: CloudFront distribution domain name (empty when EnableCloudFront=false)
     Value: !If [UseCloudFront, !GetAtt WebDistribution.DomainName, ""]
+
+  AmplifyAppId:
+    Description: Amplify App ID (empty when EnableAmplify=false)
+    Value: !If [UseAmplify, !GetAtt WebAmplifyApp.AppId, ""]
+
+  AmplifyBranchName:
+    Description: Amplify branch name (empty when EnableAmplify=false)
+    Value: !If [UseAmplify, !Ref StageName, ""]
+
+  AmplifyUrl:
+    Description: Live HTTPS URL for the Amplify-hosted web portal (empty when EnableAmplify=false)
+    Value: !If [UseAmplify, !Sub "https://${StageName}.${WebAmplifyApp.DefaultDomain}", ""]
 
   GroqApiKeyParamPath:
     Description: SSM Parameter Store path for the Groq API key

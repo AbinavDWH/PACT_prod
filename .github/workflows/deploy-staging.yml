@@ -95,20 +95,7 @@ jobs:
           VITE_COGNITO_CLIENT_ID: ${{ secrets.VITE_COGNITO_CLIENT_ID }}
           VITE_ENABLE_MOCKS: 'false'
         run: npm ci && npm run build
-      - name: Sync hashed assets to staging S3 web bucket
-        run: |
-          aws s3 sync web/dist/assets/ s3://pact-v2-web-staging-438677359901/assets/ \
-            --delete \
-            --cache-control "public, max-age=31536000, immutable" \
-            --region ap-south-1
-      - name: Sync SPA shell and static root files to staging S3 web bucket
-        run: |
-          aws s3 sync web/dist/ s3://pact-v2-web-staging-438677359901/ \
-            --delete \
-            --exclude "assets/*" \
-            --cache-control "no-cache, no-store, must-revalidate" \
-            --region ap-south-1
-      - name: Invalidate CloudFront distribution and report live URL
+      - name: Deploy web portal to Amplify or S3/CloudFront
         run: |
           CORE_STACK_ARN="$(aws cloudformation describe-stack-resources \
             --region ap-south-1 \
@@ -116,23 +103,88 @@ jobs:
             --logical-resource-id CoreStack \
             --query 'StackResources[0].PhysicalResourceId' \
             --output text)"
-          DIST_ID="$(aws cloudformation describe-stacks \
+          AMPLIFY_APP_ID="$(aws cloudformation describe-stacks \
             --region ap-south-1 \
             --stack-name "$CORE_STACK_ARN" \
-            --query "Stacks[0].Outputs[?OutputKey=='WebDistributionId'].OutputValue" \
+            --query "Stacks[0].Outputs[?OutputKey=='AmplifyAppId'].OutputValue" \
             --output text)"
-          DIST_DOMAIN="$(aws cloudformation describe-stacks \
+          AMPLIFY_BRANCH="$(aws cloudformation describe-stacks \
             --region ap-south-1 \
             --stack-name "$CORE_STACK_ARN" \
-            --query "Stacks[0].Outputs[?OutputKey=='WebDistributionDomain'].OutputValue" \
+            --query "Stacks[0].Outputs[?OutputKey=='AmplifyBranchName'].OutputValue" \
             --output text)"
-          if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]]; then
-            echo "Creating CloudFront invalidation for distribution ${DIST_ID}"
-            aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths '/*'
-            echo "Live Web URL: https://${DIST_DOMAIN}/login"
-            echo "### Live Web Portal" >> "$GITHUB_STEP_SUMMARY"
-            echo "- URL: https://${DIST_DOMAIN}/login" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Distribution ID: \`${DIST_ID}\`" >> "$GITHUB_STEP_SUMMARY"
+          AMPLIFY_URL="$(aws cloudformation describe-stacks \
+            --region ap-south-1 \
+            --stack-name "$CORE_STACK_ARN" \
+            --query "Stacks[0].Outputs[?OutputKey=='AmplifyUrl'].OutputValue" \
+            --output text)"
+          if [[ -n "$AMPLIFY_APP_ID" && "$AMPLIFY_APP_ID" != "None" ]]; then
+            echo "Deploying web/dist/ to AWS Amplify (${AMPLIFY_APP_ID}, branch=${AMPLIFY_BRANCH})..."
+            (cd web/dist && zip -r /tmp/pact-web-dist.zip .)
+            DEPLOY_JSON="$(aws amplify create-deployment \
+              --region ap-south-1 \
+              --app-id "$AMPLIFY_APP_ID" \
+              --branch-name "$AMPLIFY_BRANCH" \
+              --output json)"
+            JOB_ID="$(echo "$DEPLOY_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin)['jobId'])")"
+            UPLOAD_URL="$(echo "$DEPLOY_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin)['zipUploadUrl'])")"
+            curl -sS --fail-with-body -X PUT -T /tmp/pact-web-dist.zip "$UPLOAD_URL"
+            aws amplify start-deployment \
+              --region ap-south-1 \
+              --app-id "$AMPLIFY_APP_ID" \
+              --branch-name "$AMPLIFY_BRANCH" \
+              --job-id "$JOB_ID" > /dev/null
+            STATUS="PENDING"
+            for i in $(seq 1 30); do
+              STATUS="$(aws amplify get-job \
+                --region ap-south-1 \
+                --app-id "$AMPLIFY_APP_ID" \
+                --branch-name "$AMPLIFY_BRANCH" \
+                --job-id "$JOB_ID" \
+                --query 'job.summary.status' \
+                --output text)"
+              echo "Amplify job ${JOB_ID} status: ${STATUS}"
+              if [[ "$STATUS" == "SUCCEED" || "$STATUS" == "FAILED" || "$STATUS" == "CANCELLED" ]]; then
+                break
+              fi
+              sleep 5
+            done
+            if [[ "$STATUS" != "SUCCEED" ]]; then
+              echo "ERROR: Amplify deployment ended with status ${STATUS}" >&2
+              exit 1
+            fi
+            echo "Live Web URL (Amplify): ${AMPLIFY_URL}/login"
+            echo "### Live Web Portal (AWS Amplify)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- URL: ${AMPLIFY_URL}/login" >> "$GITHUB_STEP_SUMMARY"
+            echo "- App ID: \`${AMPLIFY_APP_ID}\` (branch: \`${AMPLIFY_BRANCH}\`, job: \`${JOB_ID}\`)" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "WebDistributionId is empty (EnableCloudFront=false); skipping invalidation."
+            aws s3 sync web/dist/assets/ s3://pact-v2-web-staging-438677359901/assets/ \
+              --delete \
+              --cache-control "public, max-age=31536000, immutable" \
+              --region ap-south-1
+            aws s3 sync web/dist/ s3://pact-v2-web-staging-438677359901/ \
+              --delete \
+              --exclude "assets/*" \
+              --cache-control "no-cache, no-store, must-revalidate" \
+              --region ap-south-1
+            DIST_ID="$(aws cloudformation describe-stacks \
+              --region ap-south-1 \
+              --stack-name "$CORE_STACK_ARN" \
+              --query "Stacks[0].Outputs[?OutputKey=='WebDistributionId'].OutputValue" \
+              --output text)"
+            DIST_DOMAIN="$(aws cloudformation describe-stacks \
+              --region ap-south-1 \
+              --stack-name "$CORE_STACK_ARN" \
+              --query "Stacks[0].Outputs[?OutputKey=='WebDistributionDomain'].OutputValue" \
+              --output text)"
+            if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]]; then
+              echo "Creating CloudFront invalidation for distribution ${DIST_ID}"
+              aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths '/*'
+              echo "Live Web URL (CloudFront): https://${DIST_DOMAIN}/login"
+              echo "### Live Web Portal (CloudFront)" >> "$GITHUB_STEP_SUMMARY"
+              echo "- URL: https://${DIST_DOMAIN}/login" >> "$GITHUB_STEP_SUMMARY"
+              echo "- Distribution ID: \`${DIST_ID}\`" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Neither AmplifyAppId nor WebDistributionId is enabled; S3 bucket synced only."
+            fi
           fi

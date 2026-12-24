@@ -1,13 +1,17 @@
 import { useState } from 'react';
-import { Radio, CheckCircle2, Ban, Clock } from 'lucide-react';
+import { Radio, CheckCircle2, Ban, RefreshCw } from 'lucide-react';
 import type { GatewayRow } from '../../provider/types';
 
 export function VolunteerGatewayTable({
   gateways,
+  loading = false,
+  loadError = null,
   isMockMode,
   onModerate,
 }: {
   gateways: GatewayRow[];
+  loading?: boolean;
+  loadError?: string | null;
   isMockMode: boolean;
   onModerate: (gatewayId: string, status: 'active' | 'suspended', reason?: string) => Promise<void>;
 }) {
@@ -29,6 +33,8 @@ export function VolunteerGatewayTable({
       setBusyId(null);
     }
   };
+
+  const activeError = error ?? loadError;
 
   return (
     <section
@@ -56,29 +62,29 @@ export function VolunteerGatewayTable({
           <h2 style={{ margin: 0, fontSize: '0.95rem' }}>Volunteer SMS Gateways</h2>
         </div>
 
-        <span
-          style={{
-            fontSize: '0.74rem',
-            padding: '0.2rem 0.6rem',
-            borderRadius: '999px',
-            background: 'rgba(245, 158, 11, 0.14)',
-            border: '1px solid rgba(245, 158, 11, 0.4)',
-            color: '#fcd34d',
-          }}
-        >
-          {isMockMode
-            ? 'Mock Data — Waiting for backend GET /api/v1/admin/gateways'
-            : 'Waiting for backend GET /api/v1/admin/gateways'}
-        </span>
+        {isMockMode && (
+          <span
+            style={{
+              fontSize: '0.74rem',
+              padding: '0.2rem 0.6rem',
+              borderRadius: '999px',
+              background: 'rgba(245, 158, 11, 0.14)',
+              border: '1px solid rgba(245, 158, 11, 0.4)',
+              color: '#fcd34d',
+            }}
+          >
+            Mock Data
+          </span>
+        )}
       </div>
 
-      {error && (
+      {activeError && (
         <div role="alert" style={{ color: '#fca5a5', fontSize: '0.82rem' }}>
-          {error}
+          {activeError}
         </div>
       )}
 
-      {!isMockMode && gateways.length === 0 ? (
+      {loading ? (
         <div
           style={{
             display: 'flex',
@@ -86,15 +92,10 @@ export function VolunteerGatewayTable({
             gap: '0.5rem',
             color: 'var(--text-secondary)',
             fontSize: '0.85rem',
-            padding: '0.5rem 0',
           }}
         >
-          <Clock size={15} />
-          <span>
-            Gateway directory listing is waiting for backend <code>GET /api/v1/admin/gateways</code>{' '}
-            to be added. Moderation via <code>POST /api/v1/admin/gateways/&#123;id&#125;/status</code>{' '}
-            is ready.
-          </span>
+          <RefreshCw size={14} />
+          <span>Loading volunteer gateways...</span>
         </div>
       ) : gateways.length === 0 ? (
         <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>

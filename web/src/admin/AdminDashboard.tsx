@@ -8,7 +8,13 @@ import type { ExactLocation, RevealMatchResult } from '../provider/types';
 import { AgentWsClient, type WsConnectionStatus } from '../ws/client';
 import type { AgentEvent, OptionId } from '../ws/events';
 import type { GatewayRow } from '../provider/types';
-import { fetchOffers, fetchRequests, moderateGatewayStatus, submitAdminDecisionAction } from './api';
+import {
+  fetchAdminGateways,
+  fetchOffers,
+  fetchRequests,
+  moderateGatewayStatus,
+  submitAdminDecisionAction,
+} from './api';
 import { AdminGateBar } from './components/AdminGateBar';
 import { AgentTerminalAndDebate } from './components/AgentTerminalAndDebate';
 import { InspectRouteModal } from './components/InspectRouteModal';
@@ -57,6 +63,7 @@ export function AdminDashboard({
   const [offers, setOffers] = useState<Offer[]>(initialOffers ?? []);
   const [requests, setRequests] = useState<ProjectedRequest[]>(initialRequests ?? []);
   const [gateways, setGateways] = useState<GatewayRow[]>(initialGateways ?? []);
+  const [gatewaysError, setGatewaysError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!initialRuns);
   const [inspectTarget, setInspectTarget] = useState<RouteInspectionTarget | null>(null);
 
@@ -116,13 +123,20 @@ export function AdminDashboard({
 
       try {
         const token = await getFreshToken();
-        const [loadedOffers, loadedRequests] = await Promise.all([
+        const [loadedOffers, loadedRequests, loadedGateways] = await Promise.all([
           fetchOffers(config.apiBaseUrl, token),
           fetchRequests(config.apiBaseUrl, token),
+          fetchAdminGateways(config.apiBaseUrl, token).catch((err: unknown) => {
+            if (!cancelled) {
+              setGatewaysError(err instanceof Error ? err.message : 'Failed to load gateways');
+            }
+            return [] as GatewayRow[];
+          }),
         ]);
         if (!cancelled) {
           setOffers(loadedOffers);
           setRequests(loadedRequests);
+          setGateways(loadedGateways);
         }
       } catch (err) {
         if (!cancelled) {
@@ -651,6 +665,8 @@ export function AdminDashboard({
             />
             <VolunteerGatewayTable
               gateways={gateways}
+              loading={loading}
+              loadError={gatewaysError}
               isMockMode={isMockMode}
               onModerate={handleModerateGateway}
             />
@@ -659,6 +675,8 @@ export function AdminDashboard({
         {!activeRun && !loading && (
           <VolunteerGatewayTable
             gateways={gateways}
+            loading={loading}
+            loadError={gatewaysError}
             isMockMode={isMockMode}
             onModerate={handleModerateGateway}
           />

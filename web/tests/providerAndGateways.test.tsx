@@ -5,6 +5,7 @@ import { AuthProvider } from '../src/auth/AuthContext';
 import { userFromTokens } from '../src/auth/jwt';
 import type { AuthService, AuthUser, LoginResult } from '../src/auth/types';
 import { VolunteerGatewayTable } from '../src/admin/components/VolunteerGatewayTable';
+import { fetchAdminGateways } from '../src/admin/api';
 import { AdminDashboard } from '../src/admin/AdminDashboard';
 import { applyEventToRuns } from '../src/admin/runState';
 import type { RunState } from '../src/admin/types';
@@ -188,15 +189,14 @@ describe('PR 3 Provider Portal & Admin Gateways', () => {
     expect(savedPayloads[0]?.resources.find((r) => r.resource === 'W')?.quantity).toBe(150);
   });
 
-  it('renders VolunteerGatewayTable waiting notice in live mode and approve/suspend in mock mode', async () => {
+  it('renders VolunteerGatewayTable empty/live state without waiting notice and approve/suspend in mock mode', async () => {
     const onModerate = vi.fn(async () => {});
 
     const { rerender } = render(
       <VolunteerGatewayTable gateways={[]} isMockMode={false} onModerate={onModerate} />,
     );
-    expect(
-      screen.getByText(/Gateway directory listing is waiting for backend/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/No volunteer gateways registered\./i)).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for backend/i)).not.toBeInTheDocument();
 
     rerender(
       <VolunteerGatewayTable
@@ -212,6 +212,44 @@ describe('PR 3 Provider Portal & Admin Gateways', () => {
     const approveButtons = screen.getAllByRole('button', { name: /^Approve$/i });
     fireEvent.click(approveButtons[0]!);
     await waitFor(() => expect(onModerate).toHaveBeenCalledWith('GW_TN_02', 'active', undefined));
+  });
+
+  it('paginates GET /api/v1/admin/gateways with limit=200 and next_cursor', async () => {
+    const calls: string[] = [];
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const urlStr = String(input);
+      calls.push(urlStr);
+      const url = new URL(urlStr);
+      expect(url.searchParams.get('limit')).toBe('200');
+      const cursor = url.searchParams.get('cursor');
+      if (!cursor) {
+        return new Response(
+          JSON.stringify({
+            items: [MOCK_ADMIN_GATEWAYS[0]],
+            count: 1,
+            next_cursor: 'gw-page-2',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          items: [MOCK_ADMIN_GATEWAYS[1]],
+          count: 1,
+          next_cursor: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const rows = await fetchAdminGateways(
+      'https://api.example.test',
+      'jwt-token',
+      fetchFn as unknown as typeof fetch,
+    );
+    expect(rows).toHaveLength(2);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain('cursor=gw-page-2');
   });
 
   it('handles admin side of two-party reveal (waiting for provider -> exact in-memory only)', async () => {

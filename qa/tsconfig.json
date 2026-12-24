@@ -14,5 +14,5 @@
     "noUnusedParameters": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["tests", "vitest.config.ts", "../web/src/vite-env.d.ts"]
+  "include": ["src", "tests", "vitest.config.ts", "../web/src/vite-env.d.ts"]
 }

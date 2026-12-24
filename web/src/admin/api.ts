@@ -96,6 +96,45 @@ export async function submitAdminDecisionAction(
   return (await resp.json()) as AdminDecisionActionResponse;
 }
 
+export async function fetchAdminGateways(
+  apiBaseUrl: string,
+  token: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<GatewayRow[]> {
+  const all: GatewayRow[] = [];
+  let cursor: string | null = null;
+  const seen = new Set<string>();
+
+  do {
+    const query = new URLSearchParams({ limit: '200' });
+    if (cursor) {
+      query.set('cursor', cursor);
+    }
+    const resp = await fetchFn(`${apiBaseUrl}/api/v1/admin/gateways?${query.toString()}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!resp.ok) {
+      throw await parseError(resp);
+    }
+    const data = (await resp.json()) as ListResponse<GatewayRow>;
+    if (Array.isArray(data.items)) {
+      all.push(...data.items);
+    }
+    const next =
+      typeof data.next_cursor === 'string' && data.next_cursor.length > 0
+        ? data.next_cursor
+        : null;
+    if (next && seen.has(next)) break;
+    if (next) seen.add(next);
+    cursor = next;
+  } while (cursor !== null);
+
+  return all;
+}
+
 export async function moderateGatewayStatus(
   apiBaseUrl: string,
   token: string,
